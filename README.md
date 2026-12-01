@@ -2,12 +2,12 @@
 
 高并发多租户 AI 网关与全栈管理控制台（前后端分离：`backend/` + `frontend/`）。
 
-> **当前阶段说明**：已完成**第 1 阶段（Step 1A + Step 1B）**——Go 后端基础底座、SQL 迁移、`frontend/` React + Vite 骨架与 Docker PG 17 / Redis 7 本地编排均已验证通过；下一步进入第 2 阶段（HTTP/SSE 接入层与双协议适配）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
+> **当前阶段说明**：已完成**第 2 阶段**——Gin + `net/http` 接入层、`Unwrap()` 包装链、OpenAI 双协议混合直通与 `Responses -> Chat Completions` 双向请求/事件翻译、SSE 流控（含首字节前延迟写头与 15s 心跳）、只读 PostgreSQL 快照鉴权及 `BaseContext` 分级优雅停机均已验证通过；下一步进入第 3 阶段（`internal/admission` Redis Lua 准入与 `internal/ledger` 异步账本）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
 > 注：仓库目录沿用 `Go-AI-MCP-Gateway` 命名，但经架构收敛后，**v1.0 聚焦新版/旧版 OpenAI 双协议网关与全栈控制台**，MCP 工具网关演进规划见 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 核心定位与特性
 
-- **双版 OpenAI 无状态统一入口**：支持新版 Responses API（`POST /v1/responses`）与旧版 Chat Completions API（`POST /v1/chat/completions`、`GET /v1/models`），支持当上游仅提供旧版接口时的自动协议与 SSE 事件双向适配。
+- **双版 OpenAI 无状态统一入口**：支持新版 Responses API（`POST /v1/responses`）与旧版 Chat Completions API（`POST /v1/chat/completions`、`GET /v1/models`），支持在仅提供旧版接口的上游渠道上自动完成 `Responses -> Chat Completions` 请求与 SSE 事件的双向翻译。
 - **Token 感知三阶段分布式准入**：基于 Redis Lua（`Reserve -> Commit -> Expire`）实现原子化 TPM 令牌桶与长期总配额预扣、有界过期租约清扫（单次最多 32 条），支持 Redis 异常时 Fail-Open + `1/N` 本地降级与异步 PostgreSQL 账本结算。
 - **零泄漏 SSE 流控与分级优雅停机**：基于标准库 `net/http` + Gin、`http.ResponseController`、`Unwrap()` 包装链、`sync.Pool` 缓冲复用，以及基于 `http.Server.BaseContext` 注入的只读排水信号实现长短连接无损停机。
 - **多上游路由与三态熔断**：支持逻辑 `Model -> []Route -> Channel` 优先级与权重路由、指数退避重试及三态熔断器，严守“首字节前可故障转移、首字节后只发带内错误帧”。

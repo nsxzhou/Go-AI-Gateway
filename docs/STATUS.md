@@ -1,6 +1,6 @@
 # 项目当前状态与进度看板 (Status)
 
-> **当前阶段**：已完成 **第 1 阶段（Step 1A + Step 1B）**，下一步进入 **第 2 阶段**（Gin + `net/http` 接入层、双协议适配器、SSE 流控与分级优雅停机）。
+> **当前阶段**：已完成 **第 2 阶段**（Gin + `net/http` 接入层、`Unwrap()` 包装链、双协议适配与 SSE 流控、只读 PG 快照与 `cmd/gateway` 分级优雅停机），下一步进入 **第 3 阶段**（`internal/admission` Redis Lua 三阶段准入与 `internal/ledger` 异步账本落盘）。
 > 里程碑总览见 [roadmap.md](roadmap.md)，编码约束见 [AGENTS.md](../AGENTS.md)。
 
 ---
@@ -9,13 +9,16 @@
 
 | 模块 / 目录 | 状态 | 已完成内容 | 当前缺口 / 下一步 |
 | :--- | :--- | :--- | :--- |
-| `Makefile` & 示例配置 | ✅ 已完成 | `tidy`/`vet`/`test-race`、迁移 CLI、Docker 编排与前端命令；`.env.example` 与 `config.example.yaml` | 后续补充 `build-single`、`bench` 等目标 |
-| `backend/internal/config` | ✅ 已完成 | YAML + `GATEWAY_*` 覆盖、32 字节 Hex/Base64 `GATEWAY_MASTER_KEY` Fail-Fast 校验、`Redacted()` 脱敏与单测 | — |
+| `Makefile` & 示例配置 | ✅ 已完成 | `tidy`/`vet`/`test-race`、迁移 CLI、`gateway-run`、Docker 编排与前端命令；`.env.example` 与 `config.example.yaml`（含 `relay:`） | 后续补充 `build-single`、`bench` 等目标 |
+| `backend/internal/config` | ✅ 已完成 | YAML + `GATEWAY_*` 覆盖、`RelayConfig`（超时/心跳/包体/快照刷新）、`GATEWAY_MASTER_KEY` Fail-Fast、`Redacted()` 与单测 | — |
 | `backend/internal/domain` | ✅ 已完成 | 纯领域实体（`Tenant`, `VirtualKey`, `Model`, `Channel`, `Route`, `LedgerEntry`, `AdminUser`）、状态枚举与单测 | — |
-| `backend/internal/auth` | 🚧 安全原语就绪 | `gw-vk-` `Virtual Key` 生成、SHA-256 + 常量时间比对、`bcrypt` 管理员密码工具与单测 | 第 4 周补齐 Admin JWT 会话与鉴权中间件 |
-| `backend/internal/store` | 🚧 加解密与迁移就绪 | `ChannelKeyCipher`（AES-256-GCM + 掩码）、内嵌 `goose/v3` 迁移执行器与单测/PG 集成测试 | 第 2–4 周补齐 PG 仓储 CRUD 与内存/Redis 配置快照缓存 |
+| `backend/internal/auth` | ✅ 已完成（数据面） | `gw-vk-` 生成、SHA-256 + 常量时间比对、`SnapshotAuthenticator`（含租户启用与过期校验）、`bcrypt` 密码工具与单测 | 第 4 周补齐 Admin JWT 会话与鉴权中间件 |
+| `backend/internal/store` | 🚧 快照与加解密就绪 | `ChannelKeyCipher`、内嵌 `goose/v3` 迁移执行器、`NewPostgresPool`、`SnapshotStore`（只读快照 + 加载时一次性解密 + 后台刷新）与 PG 集成测试 | 第 3–4 周补齐账本批量入库及 PG CRUD 与 Redis Pub/Sub 刷新 |
+| `backend/internal/relay` | ✅ 已完成（第 2 阶段） | 混合直通与 `CanonicalRequest`、`Responses -> Chat Completions` 流式/非流式双向翻译、无状态/托管工具 `400` 校验、`ResponseController` + `15s` 心跳、`sync.Pool`、启发式 `usage` 估算与单测 | 第 3 周接入真实 `Admission`/`Ledger`；第 4 周插件化多候选切流与三态熔断 |
+| `backend/internal/server` | ✅ 已完成（第 2 阶段） | `ResponseCaptureWriter`（含 `Unwrap()` 穿透测试）、`RequestID`、`slog` 隐私脱敏日志、`Recovery`（`ErrAbortHandler` + 已写头守卫）、`/healthz` & `/readyz`、`DrainCoordinator` 与 `/v1/*` 路由 | 第 4 周挂载 `/admin/v1/*` 控制面路由；第 6 周挂载 `/metrics` |
+| `backend/cmd/gateway` | ✅ 已完成（第 2 阶段） | 配置加载、PG Fail-Fast + 快照预热、Redis 探测、`BaseContext` 只读 `drainCh` 五步分级优雅停机入口与路线解析单测 | 第 3 周挂载真实 `admission` 与 `ledger.Worker` + `ledgerWg.Wait()` |
 | `backend/migrations` & `cmd/migrate` | ✅ 初始版就绪 | `00001_init.sql`（7 张核心表与索引）及迁移 CLI，已在 Docker PG 17 实测幂等可重复执行 | 后续按需求增量追加迁移脚本 |
-| `backend/internal/{server,relay,admission,ledger,admin,telemetry}` & `cmd/gateway` | ⏳ 待开始 | 目录规划已在 [architecture.md](architecture.md) 定稿 | 第 2–6 周按路线图分步实现 |
+| `backend/internal/{admission,ledger,admin,telemetry}` | ⏳ 待开始 | 目录规划与窄接口契约已定稿（`relay` 已预留 `AdmissionController`/`LedgerRecorder` 接口） | 第 3 周实现 `admission` & `ledger`；第 4 周 `admin`；第 6 周 `telemetry` |
 | `frontend/` | 🚧 基础骨架就绪 | `pnpm` + React 19 + TS 6 + Vite 8、6 路由占位壳、5 路由 Dev Proxy、`src/api/` 类型与 `fetch` 底座；通过 Lint/TSC/Build | 第 5 周选定 UI/图表库并完成五大业务页面与 Playground |
 | `deploy/` | 🚧 本地容器就绪 | `deploy/docker-compose.yml`（`postgres:17-alpine` `:5432` + `redis:7-alpine` `:6379` + 健康检查）与 `init.sql` | 第 5–6 周补齐前后端 Dockerfile 与生产 Nginx SSE 反代配置 |
 | `bench/` | ⏳ 待开始 | 规范已在 [observability-and-benchmark.md](subsystems/observability-and-benchmark.md) 定稿 | 第 6 周实现 Mock 上游、FastAPI 基线与压测脚本 |
@@ -60,7 +63,6 @@ make frontend-dev
 
 ## 4. 下一步行动（Next Up）
 
-- **目标**：第 2 阶段 — 数据面 HTTP/SSE 接入层与双协议适配器：
-  - `internal/server`：Gin + `net/http` 路由树、带 `Unwrap() http.ResponseWriter` 的包装链与单元测试、Recovery 对 `http.ErrAbortHandler` 与已写头流的处理、`/healthz` & `/readyz`。
-  - `internal/relay`：`CanonicalRequest` / `CanonicalStreamEvent` 模型、`/v1/chat/completions`（自动补 `stream_options.include_usage`）与 `/v1/responses`（严格无状态拒绝 `previous_response_id` / `store: true`）双向适配、`ResponseController` + 心跳流控。
-  - `cmd/gateway`：`BaseContext` 只读 `drainCh` 分级优雅停机入口骨架。
+- **目标**：第 3 阶段 — Redis Lua 分布式准入（`internal/admission`）与有界异步账本（`internal/ledger`）：
+  - `internal/admission`：实现 `Reserve -> Commit -> Expire` Redis Lua 原子脚本（使用 `redis.call('TIME')`、单次有界清扫 `LIMIT 0 32`、缺省 `max_tokens` 回退 `4096`、`400` vs `429` + `Retry-After`）、Redis 不可达时 Fail-Open + `1/N` 本地令牌桶降级，`miniredis`（`SetTime`/`FastForward`）与真实 Redis 7 集成测试。
+  - `internal/ledger`：实现有界通道 `ledgerCh`（4096）非阻塞投递、批量写入 `ledger_entries`（`ON CONFLICT (request_id) DO NOTHING RETURNING`）并在同一 PostgreSQL 事务内幂等累加 `tenants.used_quota_tokens`，接通 `cmd/gateway` 停机时的 `close(ledgerCh)` + `ledgerWg.Wait()`。
