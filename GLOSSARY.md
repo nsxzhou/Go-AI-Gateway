@@ -13,7 +13,7 @@ _Avoid_: Account, Organization, User, Project
 _Avoid_: API Key, Token, Secret, App Key
 
 **Quota**:
-分配给 **Tenant** 的可用推理 Token 消耗预算边界，包含长期剩余总配额与瞬时速率配额两个维度。
+分配给 **Tenant** 的可用推理 Token 消耗预算边界，包含长期总配额（可空表示不限）、已用消耗及瞬时速率配额两个维度。
 _Avoid_: Balance, Credit, Allowance, Limit
 
 **Reservation**:
@@ -25,17 +25,17 @@ _Avoid_: Quota Lock, Lease, Hold, Pre-deduction
 _Avoid_: Reconciliation, Commit, Post-deduction, Finalize
 
 **Model**:
-调用方请求时指定的逻辑模型标识及基准定价载体，通过一组 **Route** 关联到多个候选 **Channel**。
+调用方请求时指定的逻辑模型标识，通过一组 **Route** 关联到多个候选 **Channel**。
 _Avoid_: LLM, Engine, Deployment
 
 **Channel**:
-指向单个外部模型提供方入口的上游接入配置，承载其独立凭证与健康熔断状态。
+指向单个外部模型提供方入口的上游接入配置，承载其独立凭证、协议能力与健康熔断状态。
 _Avoid_: Provider, Upstream, Endpoint, Backend
 
 **Route**:
-将 **Model** 绑定至 **Channel** 的路由规则，承载优先级、权重、上游实际模型映射名以及可选的定价覆盖配置。
+将 **Model** 绑定至 **Channel** 的路由规则，承载优先级、权重以及上游实际模型映射名。
 _Avoid_: Mapping, Binding, Rule
 
 **Ledger Entry**:
-记录单次 **Settlement** 结果与核算金额的不可变消费明细，关联所属 **Tenant**、**Virtual Key**、**Model** 与 **Channel**。
+记录单次 **Settlement** 结果、Token 细分用量、耗时与状态的不可变消费明细，关联所属 **Tenant**、**Virtual Key**、**Model** 与 **Channel**。
 _Avoid_: Audit Log, Billing Record, Usage Log

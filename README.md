@@ -27,7 +27,7 @@ Go-AI-MCP-Gateway/
 │   ├── adr/                  # 重大架构决策记录
 │   └── subsystems/           # 准入账本、路由流控、数据模型、可观测与压测规范
 ├── .agents/notes/            # 代码装不下的工程踩坑与底层细节备忘
-├── backend/                  # Go 1.25+ 控制面与数据面后端 (Gin + net/http)
+├── backend/                  # Go 1.27+ 控制面与数据面后端 (Gin + net/http)
 ├── frontend/                 # React + TypeScript + Vite 管理控制台（UI 细节待后续专项设计）
 ├── deploy/                   # Docker Compose 前后端分离编排与 Nginx 配置
 └── bench/                    # 确定性 SSE Mock 上游、FastAPI 基线对照与压测脚本

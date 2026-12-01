@@ -18,9 +18,9 @@ v1.0 数据面对外暴露且仅暴露 OpenAI 兼容协议族：
 `previous_response_id` 与 `store: true` 依赖单家上游服务端持久化会话历史，会从根本上破坏多 `Channel` 无状态故障转移（详见 [ADR-0003](../adr/0003-stateless-responses-api-over-session-pinning.md)）。网关在解析请求体后立即校验这两项字段，命中即在 `Reserve` 前返回 OpenAI 格式 `400 invalid_request_error`。
 
 ### 1.2 内部统一抽象与跨协议自动适配
-网关在 `internal/relay` 中定义统一的 `CanonicalRequest` 与 `CanonicalStreamEvent` 模型，并在各 `Channel` 上配置协议能力标识（`protocol_mode`: `chat_completions_only` | `responses_native`）：
+网关在 `internal/relay` 中定义统一的 `CanonicalRequest` 与 `CanonicalStreamEvent` 模型，并在各 `Channel` 上配置协议能力标识（`protocol_mode`: `chat_completions_only` | `responses_only` | `dual`）：
 
-- **同协议直通**：如客户端请求 `/v1/chat/completions` 且目标 `Channel` 支持 Chat Completions，或请求 `/v1/responses` 且 `Channel` 为 `responses_native`，保留规范化字段直接转发（仅改写 `model` 为 `route.upstream_model` 并注入必要参数）。
+- **同协议直通**：如客户端请求 `/v1/chat/completions` 且目标 `Channel` 支持 Chat Completions（`chat_completions_only` 或 `dual`），或请求 `/v1/responses` 且 `Channel` 支持 Responses（`responses_only` 或 `dual`），保留规范化字段直接转发（仅改写 `model` 为 `route.upstream_model` 并注入必要参数）。
 - **新版转旧版适配**：当客户端请求 `/v1/responses` 而选中的健康 `Channel` 仅支持 `chat_completions_only` 时，网关自动完成：
   1. 请求映射：将 `instructions`、`input`（文本/消息数组）、`tools`、`text.format`、`max_output_tokens` 映射为 Chat Completions 标准消息体；
   2. 流式事件翻译：将上游 Chat Completions SSE Chunk（`choices[0].delta`、`finish_reason`、`usage`）实时翻译为 Responses API 语义事件流（`event: response.created` → `response.in_progress` → `response.output_item.added` → `response.output_text.delta` / `response.function_call_arguments.delta` → `response.completed` 含 `usage.input_tokens` / `usage.output_tokens`）。

@@ -32,10 +32,10 @@
 
 | 路由路径 | 页面模块 | 核心数据来源 | 关键交互与状态要求 |
 | :--- | :--- | :--- | :--- |
-| `/dashboard` | **监控总览** | `GET /admin/v1/dashboard/summary` | 展示时间窗切换（`1h`/`24h`/`7d`）、请求吞吐与成功率、TTFT / P95 / P99 延迟曲线、Token 与预估成本汇总、各 `Channel` 实时熔断状态灯 |
+| `/dashboard` | **监控总览** | `GET /admin/v1/dashboard/summary` | 展示时间窗切换（`1h`/`24h`/`7d`）、请求吞吐与成功率、TTFT / P95 / P99 延迟曲线、Token 细分用量汇总、各 `Channel` 实时熔断状态灯 |
 | `/tenants` | **租户与密钥管理** | `/admin/v1/tenants` & `/admin/v1/virtual-keys` | 创建/编辑 `Tenant` 配额池（总额度、TPM 上限、单次上限）；签发/禁用/吊销 `Virtual Key`，绑定允许的模型白名单与单 Key 限流；**明文密钥仅在创建弹窗展示一次并附带一键复制与安全提示** |
-| `/routing` | **模型与渠道路由** | `/admin/v1/models`、`/admin/v1/channels`、`/admin/v1/routes` | 管理逻辑 `Model` 基准定价；增删改 `Channel`（上游地址、`protocol_mode`、AES 加密掩码密钥显示）；配置 `Model -> []Route -> Channel` 优先级、权重与 `upstream_model` 映射；提供熔断器“手动重置”操作按钮 |
-| `/ledger` | **消费账本与审计** | `GET /admin/v1/ledger` | 按 `Tenant`、`Virtual Key`、`Model`、状态码、时间范围多维分页筛选；突出展示 `usage_estimated` 估算标识、TTFT、总耗时与微美元核算金额；明确提示不存储 Prompt 原文 |
+| `/routing` | **模型与渠道路由** | `/admin/v1/models`、`/admin/v1/channels`、`/admin/v1/routes` | 管理逻辑 `Model` 启用状态；增删改 `Channel`（上游地址、`protocol_mode`、AES 加密掩码密钥显示）；配置 `Model -> []Route -> Channel` 优先级、权重与 `upstream_model` 映射；提供熔断器“手动重置”操作按钮 |
+| `/ledger` | **消费账本与审计** | `GET /admin/v1/ledger` | 按 `Tenant`、`Virtual Key`、`Model`、状态码、时间范围多维分页筛选；突出展示 `usage_estimated` 估算标识、Token 细分用量、TTFT、总耗时与错误码明细；明确提示不存储 Prompt 原文 |
 | `/playground` | **双协议 SSE 调试台** | `POST /v1/chat/completions` & `POST /v1/responses` | 顶部支持切换 `Chat Completions` vs `Responses API`、选择逻辑 `Model`、输入 `Virtual Key`、配置 `max_tokens`/`max_output_tokens` 与 `stream` 开关；实时流式展示响应内容、TTFT、Token 结算明细及带内 Error 帧捕获 |
 
 ---
@@ -52,4 +52,4 @@
 ### 4.2 精致感兜底交互清单（后续 UI 设计需覆盖）
 1. **完备的状态反馈**：每个数据列表与图表必须具备骨架屏加载态（Skeleton）、无数据空状态引导（Empty State，如首次引导配置 `Channel`）、接口报错重试条，以及异步按钮防连击锁定态；
 2. **密钥安全 UX**：创建 `Virtual Key` 后的“仅此一次明文展示”高对比提醒卡片；编辑 `Channel` 时“留空表示保持原有加密密钥不变”的表单语义；
-3. **Playground 流式质感**：Markdown 代码块渲染、思考/流式增量平滑滚动、右侧固定遥测抽屉（实时跳动 TTFT、收到事件数、结算后实际 Token 与预估成本），以及切换 `Responses API` 时自动提示“当前网关为无状态模式，不支持 `previous_response_id`”的微提示。
+3. **Playground 流式质感**：Markdown 代码块渲染、思考/流式增量平滑滚动、右侧固定遥测抽屉（实时跳动 TTFT、收到事件数、结算后实际 Token 细分），以及切换 `Responses API` 时自动提示“当前网关为无状态模式，不支持 `previous_response_id`”的微提示。

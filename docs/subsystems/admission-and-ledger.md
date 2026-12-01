@@ -68,11 +68,11 @@ stateDiagram-v2
 
 ---
 
-## 4. 异步账本 (`internal/ledger`) 与动态定价
+## 4. 异步账本 (`internal/ledger`) 与配额同步
 
 1. **有界异步队列**：数据面在响应终结（或首字节前彻底失败需记录错误审计时）通过非阻塞 `select` 将 `Ledger Entry` 投入有界通道 `ledgerCh`（默认容量 `4096`）。若队列极端打满，优先丢弃/降级并递增 `gateway_ledger_dropped_total` 指标，绝不反向阻塞 Goroutine 释放。
-2. **动态定价来源**：
-   - 基准单价定义在 `Model`（`input_price_per_1m`、`output_price_per_1m`）；
-   - 若命中的 `Route` 或 `Channel` 配置了折扣系数或覆写单价，按覆写后的单价核算 `cost_usd_micro`（以微美元整数或 `DECIMAL(18,8)` 存储，避开浮点精度误差）。
+2. **事务内配额累计同步**：
+   - `Ledger Worker` 批量落盘 `ledger_entries` 时通过 `INSERT ... ON CONFLICT (request_id) DO NOTHING RETURNING tenant_id, total_tokens` 获取本次实际新插入明细，并在**同一 PostgreSQL 事务内**幂等累加 `tenants.used_quota_tokens`（不额外引入定时扫表任务，也不在热路径阻塞写库）；
+   - 当网关冷启动或 Redis 重启恢复时，可按 `total_quota_tokens - used_quota_tokens` 在 O(1) 时间内精准重建各 `Tenant` 的剩余配额。
 3. **真实与估算标记**：当上游正常返回 `usage` 时 `usage_estimated = false`；当走完兜底估算分支时置 `usage_estimated = true`。
 4. **优雅退出排空**：`ledger.Worker` 持有全局 `sync.WaitGroup`，在网关收到停机信号且 HTTP 连接排空后，关闭 `ledgerCh` 并等待 `ledgerWg.Wait()` 将内存队列中剩余 `Ledger Entry` 全部批量刷入 PostgreSQL。

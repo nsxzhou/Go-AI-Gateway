@@ -22,7 +22,7 @@ flowchart LR
 
     Adaptor -->|"上游请求"| Upstream["OpenAI 兼容上游 Channel"]
     Adaptor -->|"异步非阻塞投递"| LedgerQ["有界异步队列 (ledgerCh)"]
-    LedgerQ --> Worker["Ledger Worker\n(动态定价核算)"]
+    LedgerQ --> Worker["Ledger Worker\n(账本落盘与配额累加)"]
 
     subgraph Stores["存储与可观测基础设施"]
         Redis[("Redis 7\nLua 令牌桶与租约 / 读缓存")]
@@ -62,7 +62,7 @@ Go-AI-MCP-Gateway/
 │   ├── adr/                          # 不可逆重大架构决策 (0001-0005)
 │   └── subsystems/                   # 准入账本 / 协议流控 / 数据模型 / 压测观测
 ├── .agents/notes/                    # 代码装不下的工程踩坑细节
-├── backend/                          # Go 1.25+ 后端独立模块
+├── backend/                          # Go 1.27+ 后端独立模块
 │   ├── go.mod                        # module github.com/nsxzhou/go-ai-mcp-gateway
 │   ├── cmd/gateway/main.go           # 配置加载、依赖装配与分级优雅停机编排
 │   ├── migrations/                   # PostgreSQL SQL 增量迁移脚本
@@ -73,7 +73,7 @@ Go-AI-MCP-Gateway/
 │       ├── auth/                     # Virtual Key SHA-256 校验 & Admin JWT 会话鉴权
 │       ├── admission/                # Redis Lua 三阶段准入器、有界清扫与 1/N 本地降级令牌桶
 │       ├── relay/                    # 双协议转换 (Responses <-> Chat Completions)、熔断器与 SSE 代理
-│       ├── ledger/                   # 有界异步账本通道、动态定价核算与停机排水
+│       ├── ledger/                   # 有界异步账本通道、配额累加与停机排水
 │       ├── admin/                    # /admin/v1/* 控制面 HTTP Handler
 │       ├── telemetry/                # OTel GenAI 指标注册、Prometheus 暴露与 slog 脱敏封装
 │       ├── server/                   # Gin 路由树、ResponseWriter Unwrap 链、Recovery 与 SPA 托管钩子
@@ -117,7 +117,7 @@ cmd/gateway
 | 配置类别 | 权威存储位置 | 加载与刷新机制 | 典型配置项 |
 | :--- | :--- | :--- | :--- |
 | **基础设施配置** | `config.yaml` + 环境变量覆盖 | 启动时解析并严格校验（Fail-Fast） | 监听端口、PG/Redis DSN、`GATEWAY_MASTER_KEY`、Admin 初始凭证、`ReadHeaderTimeout`、集群节点估算数 `N`（用于 `1/N` 降级）、`default_max_output_tokens`、`lease_ttl` |
-| **控制面业务配置** | PostgreSQL | 启动全量预热至内存/Redis 缓存；`/admin/v1` 变更后触发版本戳/PubSub 刷新 + 短 TTL 兜底 | `Tenant` 总额度与 TPM、`Virtual Key` 哈希与模型白名单、`Model` 基准定价、`Channel` 入口与加密凭证、`Route` 优先级权重及上游模型映射 |
+| **控制面业务配置** | PostgreSQL | 启动全量预热至内存/Redis 缓存；`/admin/v1` 变更后触发版本戳/PubSub 刷新 + 短 TTL 兜底 | `Tenant` 总额度与 TPM、`Virtual Key` 哈希与模型白名单、`Model` 标识与启停、`Channel` 入口与加密凭证、`Route` 优先级权重及上游模型映射 |
 
 ---
 
