@@ -1,0 +1,30 @@
+server:
+  listen_addr: ":8080"
+  read_header_timeout: 5s
+  idle_timeout: 60s
+  drain_wait: 3s
+  shutdown_timeout: 15s
+  non_stream_timeout: 30s
+
+postgres:
+  dsn: "postgres://zhouzirui@localhost:5432/gateway_dev?sslmode=disable"
+  max_conns: 20
+  min_conns: 2
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+
+admission:
+  cluster_nodes: 1
+  default_max_output_tokens: 4096
+  lease_ttl: 180s
+
+security:
+  # Override via GATEWAY_MASTER_KEY and GATEWAY_JWT_SECRET in production.
+  master_key: ""
+  jwt_secret: ""
+  jwt_ttl: 24h
+  admin_username: "admin"
+  admin_password: ""
