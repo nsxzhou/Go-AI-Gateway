@@ -9,7 +9,7 @@
 - **技术栈底座**：`React` + `TypeScript` + `Vite`（独立 `frontend/package.json`，不混入 Go 模块目录）。
 - **双模式运行支持**：
   1. **前后端分离开发与部署（主模式）**：
-     - 开发态：Vite Dev Server 运行于 `:5173`，将 `/v1/*`、`/admin/v1/*`、`/metrics` 反向代理至 Go `backend`（`:8080`）；
+     - 开发态：Vite Dev Server 运行于 `:5173`，将 `/v1/*`、`/admin/v1/*`、`/metrics`、`/healthz`、`/readyz` 反向代理至 Go `backend`（`:8080`，支持 `VITE_API_TARGET` 覆盖）；
      - 容器生产态：`deploy/docker-compose.yml` 通过 Nginx 容器托管前端静态构建产物并反代 API 流量（`/v1/` 路由特别开启 `proxy_buffering off` 与长读超时以保护 SSE 流）。
   2. **可选单二进制演示模式 (`make build-single`)**：
      - 构建脚本先执行 `frontend` 静态编译，将产物临时拷贝到 `backend/internal/webui/dist`（已被 `.gitignore` 忽略），借助 Go `embed.FS` 打入单一二进制，并在非 API 路径提供 SPA History Fallback。
