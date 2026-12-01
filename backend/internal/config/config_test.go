@@ -28,6 +28,12 @@ security:
 		"GATEWAY_RELAY_FIRST_BYTE_TIMEOUT":        "45s",
 		"GATEWAY_RELAY_MAX_REQUEST_BODY_BYTES":    "8388608",
 		"GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL": "20s",
+		"GATEWAY_RELAY_MAX_ATTEMPTS":              "4",
+		"GATEWAY_RELAY_RETRY_BASE_BACKOFF":        "50ms",
+		"GATEWAY_RELAY_RETRY_MAX_BACKOFF":         "2s",
+		"GATEWAY_RELAY_CB_CONSECUTIVE_FAILURES":   "7",
+		"GATEWAY_RELAY_CB_FAILURE_RATE_THRESHOLD": "0.6",
+		"GATEWAY_RELAY_CB_OPEN_COOLDOWN":          "45s",
 		"GATEWAY_ADMISSION_LEASE_TTL":             "90s",
 		"GATEWAY_ADMISSION_REDIS_TIMEOUT":         "250ms",
 		"GATEWAY_ADMISSION_FALLBACK_COOLDOWN":     "5s",
@@ -62,6 +68,15 @@ security:
 	}
 	if cfg.Relay.SnapshotRefreshInterval != 20*time.Second {
 		t.Fatalf("Relay.SnapshotRefreshInterval = %v, want 20s", cfg.Relay.SnapshotRefreshInterval)
+	}
+	if cfg.Relay.MaxAttempts != 4 || cfg.Relay.RetryBaseBackoff != 50*time.Millisecond || cfg.Relay.RetryMaxBackoff != 2*time.Second {
+		t.Fatalf("unexpected Relay retry config: %+v", cfg.Relay)
+	}
+	if cfg.Relay.CircuitBreaker.ConsecutiveFailures != 7 || cfg.Relay.CircuitBreaker.FailureRateThreshold != 0.6 || cfg.Relay.CircuitBreaker.OpenCooldown != 45*time.Second {
+		t.Fatalf("unexpected CircuitBreaker config: %+v", cfg.Relay.CircuitBreaker)
+	}
+	if cfg.Relay.CircuitBreaker.HalfOpenMaxProbes != 2 || cfg.Relay.CircuitBreaker.HalfOpenSuccessThreshold != 2 {
+		t.Fatalf("unexpected default HalfOpen CircuitBreaker config: %+v", cfg.Relay.CircuitBreaker)
 	}
 	if cfg.Admission.LeaseTTL != 90*time.Second {
 		t.Fatalf("LeaseTTL = %v, want 90s", cfg.Admission.LeaseTTL)
@@ -150,6 +165,18 @@ func TestLoadFromBytesFailFastValidation(t *testing.T) {
 		{
 			name: "invalid ledger queue size",
 			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nledger:\n  queue_size: 0\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
+		},
+		{
+			name: "invalid relay max attempts",
+			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nrelay:\n  max_attempts: 0\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
+		},
+		{
+			name: "invalid relay backoff order",
+			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nrelay:\n  retry_base_backoff: 2s\n  retry_max_backoff: 500ms\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
+		},
+		{
+			name: "invalid circuit breaker failure rate",
+			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nrelay:\n  circuit_breaker:\n    failure_rate_threshold: 1.5\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
 		},
 	}
 

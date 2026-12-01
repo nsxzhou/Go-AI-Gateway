@@ -13,6 +13,17 @@ relay:
   heartbeat_interval: 15s
   max_request_body_bytes: 4194304
   snapshot_refresh_interval: 10s
+  max_attempts: 3
+  retry_base_backoff: 100ms
+  retry_max_backoff: 1s
+  circuit_breaker:
+    consecutive_failures: 5
+    window_duration: 30s
+    window_min_samples: 10
+    failure_rate_threshold: 0.5
+    open_cooldown: 30s
+    half_open_max_probes: 2
+    half_open_success_threshold: 2
 
 postgres:
   dsn: "postgres://gateway:gateway@127.0.0.1:5432/gateway_dev?sslmode=disable"

@@ -37,14 +37,29 @@ type ServerConfig struct {
 	NonStreamTimeout  time.Duration `yaml:"non_stream_timeout"`
 }
 
-// RelayConfig controls upstream dial/stream deadlines, SSE heartbeats, body bounds, and snapshot refresh cadence.
+// CircuitBreakerConfig tunes per-Channel local memory three-state circuit breaker thresholds.
+type CircuitBreakerConfig struct {
+	ConsecutiveFailures      int           `yaml:"consecutive_failures"`
+	WindowDuration           time.Duration `yaml:"window_duration"`
+	WindowMinSamples         int           `yaml:"window_min_samples"`
+	FailureRateThreshold     float64       `yaml:"failure_rate_threshold"`
+	OpenCooldown             time.Duration `yaml:"open_cooldown"`
+	HalfOpenMaxProbes        int           `yaml:"half_open_max_probes"`
+	HalfOpenSuccessThreshold int           `yaml:"half_open_success_threshold"`
+}
+
+// RelayConfig controls upstream dial/stream deadlines, SSE heartbeats, failover retries, circuit breaking, and snapshot refresh cadence.
 type RelayConfig struct {
-	DialTimeout             time.Duration `yaml:"dial_timeout"`
-	FirstByteTimeout        time.Duration `yaml:"first_byte_timeout"`
-	UpstreamIdleTimeout     time.Duration `yaml:"upstream_idle_timeout"`
-	HeartbeatInterval       time.Duration `yaml:"heartbeat_interval"`
-	MaxRequestBodyBytes     int64         `yaml:"max_request_body_bytes"`
-	SnapshotRefreshInterval time.Duration `yaml:"snapshot_refresh_interval"`
+	DialTimeout             time.Duration        `yaml:"dial_timeout"`
+	FirstByteTimeout        time.Duration        `yaml:"first_byte_timeout"`
+	UpstreamIdleTimeout     time.Duration        `yaml:"upstream_idle_timeout"`
+	HeartbeatInterval       time.Duration        `yaml:"heartbeat_interval"`
+	MaxRequestBodyBytes     int64                `yaml:"max_request_body_bytes"`
+	SnapshotRefreshInterval time.Duration        `yaml:"snapshot_refresh_interval"`
+	MaxAttempts             int                  `yaml:"max_attempts"`
+	RetryBaseBackoff        time.Duration        `yaml:"retry_base_backoff"`
+	RetryMaxBackoff         time.Duration        `yaml:"retry_max_backoff"`
+	CircuitBreaker          CircuitBreakerConfig `yaml:"circuit_breaker"`
 }
 
 // PostgresConfig configures the authoritative control-plane and ledger database pool.
@@ -105,6 +120,18 @@ func Default() Config {
 			HeartbeatInterval:       15 * time.Second,
 			MaxRequestBodyBytes:     4 << 20, // 4 MiB
 			SnapshotRefreshInterval: 10 * time.Second,
+			MaxAttempts:             3,
+			RetryBaseBackoff:        100 * time.Millisecond,
+			RetryMaxBackoff:         1 * time.Second,
+			CircuitBreaker: CircuitBreakerConfig{
+				ConsecutiveFailures:      5,
+				WindowDuration:           30 * time.Second,
+				WindowMinSamples:         10,
+				FailureRateThreshold:     0.5,
+				OpenCooldown:             30 * time.Second,
+				HalfOpenMaxProbes:        2,
+				HalfOpenSuccessThreshold: 2,
+			},
 		},
 		Postgres: PostgresConfig{
 			MaxConns: 20,
@@ -221,6 +248,18 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		*dst = n
 		return nil
 	}
+	setFloat64 := func(key string, dst *float64) error {
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			return nil
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return fmt.Errorf("invalid float64 for %s: %w", key, err)
+		}
+		*dst = f
+		return nil
+	}
 
 	setStr("GATEWAY_SERVER_LISTEN_ADDR", &c.Server.ListenAddr)
 	setStr("GATEWAY_POSTGRES_DSN", &c.Postgres.DSN)
@@ -245,6 +284,10 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		{"GATEWAY_RELAY_UPSTREAM_IDLE_TIMEOUT", &c.Relay.UpstreamIdleTimeout},
 		{"GATEWAY_RELAY_HEARTBEAT_INTERVAL", &c.Relay.HeartbeatInterval},
 		{"GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL", &c.Relay.SnapshotRefreshInterval},
+		{"GATEWAY_RELAY_RETRY_BASE_BACKOFF", &c.Relay.RetryBaseBackoff},
+		{"GATEWAY_RELAY_RETRY_MAX_BACKOFF", &c.Relay.RetryMaxBackoff},
+		{"GATEWAY_RELAY_CB_WINDOW_DURATION", &c.Relay.CircuitBreaker.WindowDuration},
+		{"GATEWAY_RELAY_CB_OPEN_COOLDOWN", &c.Relay.CircuitBreaker.OpenCooldown},
 		{"GATEWAY_ADMISSION_LEASE_TTL", &c.Admission.LeaseTTL},
 		{"GATEWAY_ADMISSION_REDIS_TIMEOUT", &c.Admission.RedisTimeout},
 		{"GATEWAY_ADMISSION_FALLBACK_COOLDOWN", &c.Admission.FallbackCooldown},
@@ -267,19 +310,29 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 	if err := setInt32("GATEWAY_POSTGRES_MIN_CONNS", &c.Postgres.MinConns); err != nil {
 		return err
 	}
-	if err := setInt("GATEWAY_REDIS_DB", &c.Redis.DB); err != nil {
-		return err
+	intFields := []struct {
+		key string
+		dst *int
+	}{
+		{"GATEWAY_REDIS_DB", &c.Redis.DB},
+		{"GATEWAY_ADMISSION_CLUSTER_NODES", &c.Admission.ClusterNodes},
+		{"GATEWAY_LEDGER_QUEUE_SIZE", &c.Ledger.QueueSize},
+		{"GATEWAY_LEDGER_BATCH_SIZE", &c.Ledger.BatchSize},
+		{"GATEWAY_RELAY_MAX_ATTEMPTS", &c.Relay.MaxAttempts},
+		{"GATEWAY_RELAY_CB_CONSECUTIVE_FAILURES", &c.Relay.CircuitBreaker.ConsecutiveFailures},
+		{"GATEWAY_RELAY_CB_WINDOW_MIN_SAMPLES", &c.Relay.CircuitBreaker.WindowMinSamples},
+		{"GATEWAY_RELAY_CB_HALF_OPEN_MAX_PROBES", &c.Relay.CircuitBreaker.HalfOpenMaxProbes},
+		{"GATEWAY_RELAY_CB_HALF_OPEN_SUCCESS_THRESHOLD", &c.Relay.CircuitBreaker.HalfOpenSuccessThreshold},
 	}
-	if err := setInt("GATEWAY_ADMISSION_CLUSTER_NODES", &c.Admission.ClusterNodes); err != nil {
+	for _, f := range intFields {
+		if err := setInt(f.key, f.dst); err != nil {
+			return err
+		}
+	}
+	if err := setFloat64("GATEWAY_RELAY_CB_FAILURE_RATE_THRESHOLD", &c.Relay.CircuitBreaker.FailureRateThreshold); err != nil {
 		return err
 	}
 	if err := setInt32("GATEWAY_ADMISSION_DEFAULT_MAX_OUTPUT_TOKENS", &c.Admission.DefaultMaxOutputTokens); err != nil {
-		return err
-	}
-	if err := setInt("GATEWAY_LEDGER_QUEUE_SIZE", &c.Ledger.QueueSize); err != nil {
-		return err
-	}
-	if err := setInt("GATEWAY_LEDGER_BATCH_SIZE", &c.Ledger.BatchSize); err != nil {
 		return err
 	}
 	return nil
@@ -324,6 +377,36 @@ func (c *Config) Validate() error {
 	}
 	if c.Relay.SnapshotRefreshInterval <= 0 {
 		errs = append(errs, errors.New("relay.snapshot_refresh_interval must be positive"))
+	}
+	if c.Relay.MaxAttempts < 1 {
+		errs = append(errs, errors.New("relay.max_attempts must be >= 1"))
+	}
+	if c.Relay.RetryBaseBackoff < 0 {
+		errs = append(errs, errors.New("relay.retry_base_backoff must be non-negative"))
+	}
+	if c.Relay.RetryMaxBackoff < c.Relay.RetryBaseBackoff {
+		errs = append(errs, errors.New("relay.retry_max_backoff must be >= retry_base_backoff"))
+	}
+	if c.Relay.CircuitBreaker.ConsecutiveFailures < 1 {
+		errs = append(errs, errors.New("relay.circuit_breaker.consecutive_failures must be >= 1"))
+	}
+	if c.Relay.CircuitBreaker.WindowDuration < time.Second {
+		errs = append(errs, errors.New("relay.circuit_breaker.window_duration must be >= 1s"))
+	}
+	if c.Relay.CircuitBreaker.WindowMinSamples < 1 {
+		errs = append(errs, errors.New("relay.circuit_breaker.window_min_samples must be >= 1"))
+	}
+	if c.Relay.CircuitBreaker.FailureRateThreshold <= 0 || c.Relay.CircuitBreaker.FailureRateThreshold > 1 {
+		errs = append(errs, errors.New("relay.circuit_breaker.failure_rate_threshold must be in (0, 1]"))
+	}
+	if c.Relay.CircuitBreaker.OpenCooldown <= 0 {
+		errs = append(errs, errors.New("relay.circuit_breaker.open_cooldown must be positive"))
+	}
+	if c.Relay.CircuitBreaker.HalfOpenMaxProbes < 1 {
+		errs = append(errs, errors.New("relay.circuit_breaker.half_open_max_probes must be >= 1"))
+	}
+	if c.Relay.CircuitBreaker.HalfOpenSuccessThreshold < 1 {
+		errs = append(errs, errors.New("relay.circuit_breaker.half_open_success_threshold must be >= 1"))
 	}
 
 	if strings.TrimSpace(c.Postgres.DSN) == "" {
