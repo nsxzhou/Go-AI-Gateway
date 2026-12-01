@@ -1,0 +1,29 @@
+# macOS / Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+config.local.yaml
+
+# Go backend artifacts
+backend/bin/
+backend/dist/
+backend/internal/webui/dist/
+*.exe
+*.out
+coverage.out
+
+# Frontend artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Benchmark temporary outputs
+bench/results/
+*.log
