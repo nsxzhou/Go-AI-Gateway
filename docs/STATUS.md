@@ -1,6 +1,6 @@
 # 项目当前状态与进度看板 (Status)
 
-> **当前阶段**：已完成 **第 5 阶段**（`frontend/` 管理控制台全量实现与端到端联调——含基于 Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core` 的可折叠导航骨架、`/readyz` 探针条、`/login` 与 401 会话隔离、`Dashboard` 监控总览、`Tenants & Virtual Keys` 三态空值与一次性密钥安全弹窗、`Models & Channels & Routes` 阶梯权重拓扑、`Ledger` 多维分页与详情抽屉、以及基于原生 `fetch` + `ReadableStream` + `AbortController` 的双协议 SSE `Playground`，已通过 Vitest 14 项单测与真实 PG 17 / Redis 7 / Go 网关 / Chromium 浏览器全流程实测），下一步进入 **第 6 阶段**（`/metrics` OTel GenAI 指标、`bench/` 确定性对照压测、生产容器编排、`make build-single` 与 CI）。
+> **当前阶段**：已完成 **v1.0 全 6 阶段交付**（含第 6 阶段收口：`internal/telemetry` 锁定 `semconv/v1.37.0/genaiconv` `/metrics` 与可选 `/debug/pprof/*`、`internal/webui` 双 Build Tag 与 `make build-single`、`bench/` 确定性双协议 Mock 上游 / FastAPI 对照服务 / Go 并发压测与泄漏核验器、`deploy/` 生产容器编排与 Nginx SSE 反代、以及 `.github/workflows/ci.yml` 全量 `-race` CI）。
 > 里程碑总览见 [roadmap.md](roadmap.md)，编码约束见 [AGENTS.md](../AGENTS.md)。
 
 ---
@@ -9,22 +9,23 @@
 
 | 模块 / 目录 | 状态 | 已完成内容 | 当前缺口 / 下一步 |
 | :--- | :--- | :--- | :--- |
-| `Makefile` & 示例配置 | ✅ 已完成 | `tidy`/`vet`/`test-race`、迁移 CLI、`gateway-run`、Docker 编排与前端命令（含 `frontend-test`）；`.env.example` 与 `config.example.yaml`（含 `relay:`/`admission:`/`ledger:`） | 第 6 周补充 `build-single`、`bench` 等目标 |
-| `backend/internal/config` | ✅ 已完成 | YAML + `GATEWAY_*` 覆盖、`RelayConfig`（含重试与 `CircuitBreakerConfig`）、`AdmissionConfig`（含 `redis_timeout`/`fallback_cooldown`）、`LedgerConfig`、`GATEWAY_MASTER_KEY` Fail-Fast、`Redacted()` 与单测 | — |
+| `Makefile` & 示例配置 | ✅ 已完成 | `tidy`/`vet`/`test-race`、迁移 CLI、`gateway-run`、Docker 编排、`frontend-*`、`build-single`、`bench`/`bench-down`、`prod-up`/`prod-down`；`.env.example` 与 `config.example.yaml`（含 `telemetry:`） | — |
+| `backend/internal/config` | ✅ 已完成 | YAML + `GATEWAY_*` 覆盖、`RelayConfig`、`AdmissionConfig`、`LedgerConfig`、`TelemetryConfig`（`metrics_enabled`/`pprof_enabled`/`metrics_bearer_token`）、`GATEWAY_MASTER_KEY` Fail-Fast、`Redacted()` 与单测 | — |
 | `backend/internal/domain` | ✅ 已完成 | 纯领域实体（`Tenant`, `VirtualKey`, `Model`, `Channel`, `Route`, `LedgerEntry`, `AdminUser`）、状态枚举与单测 | — |
 | `backend/internal/auth` | ✅ 已完成 | `gw-vk-` 生成、SHA-256 + 常量时间比对、`SnapshotAuthenticator`、`bcrypt` 密码工具、Admin HS256 JWT `AdminSessionManager`（`alg=none` 防护）与单测 | — |
 | `backend/internal/store` | ✅ 已完成 | `ChannelKeyCipher`、`goose/v3` 迁移、`SnapshotStore`（只读原子快照 + 后台刷新 + `StartPubSubLoop` `gw:config:reload`）、`AdminRepository` 全量 CRUD / 联表分页账本 / Dashboard 补零分桶聚合与 PG 17 / `miniredis` 集成测试 | — |
-| `backend/internal/admission` | ✅ 已完成（第 3 阶段） | `Reserve -> Commit -> Expire` Redis Lua 脚本（`TIME`、有界 32 条清扫、余数整数桶、`{tenant_id}` Hash Tag、`gw:quota` 防覆盖同步）、`1/N` 本地降级（短超时+冷却+突发保底）、`miniredis` 与真实 Redis 7 `-race` 集成测试 | 第 6 周将 `Stats()` 接入 `/metrics` |
-| `backend/internal/ledger` | ✅ 已完成（第 3 阶段） | 容量 4096 有界异步通道 `ledgerCh`、忽略已取消请求上下文的非阻塞投递、单事务 CTE 批量入库与幂等累加 `tenants.used_quota_tokens`、坏行隔离与停机受控排空、单测与 PG 17 `-race` 集成测试 | 第 6 周将 `Stats()` 接入 `/metrics` |
-| `backend/internal/relay` | ✅ 已完成 | 混合直通与 `CanonicalRequest`、双向翻译、无状态/托管工具前置过滤、`priority` 分组 + `weight` 不放回调度、本地三态熔断器（`Closed`/`Open`/`Half-Open`）、共享首字节前总预算退避切流、上游 `401`/`403`→`502` 映射、`ResponseController` + `15s` 心跳、`sync.Pool` 与单测 | 第 6 周接入 `/metrics` 指标 |
+| `backend/internal/admission` | ✅ 已完成 | `Reserve -> Commit -> Expire` Redis Lua 脚本（`TIME`、有界 32 条清扫、余数整数桶、`{tenant_id}` Hash Tag、`gw:quota` 防覆盖同步）、`1/N` 本地降级（短超时+冷却+突发保底）、`Stats()` 已接入 `/metrics`、`miniredis` 与真实 Redis 7 `-race` 集成测试 | — |
+| `backend/internal/ledger` | ✅ 已完成 | 容量 4096 有界异步通道 `ledgerCh`、忽略已取消请求上下文的非阻塞投递、单事务 CTE 批量入库与幂等累加 `tenants.used_quota_tokens`、坏行隔离、停机受控排空、`Stats()` 已接入 `/metrics`，单测与 PG 17 `-race` 集成测试 | — |
+| `backend/internal/relay` | ✅ 已完成 | 混合直通与 `CanonicalRequest`、双向翻译、无状态/托管工具前置过滤、`priority` 分组 + `weight` 不放回调度、本地三态熔断器、`TelemetryRecorder`（TTFT / ITL / Token / 上游耗时 / 活跃流计数）、`ResponseController` + `15s` 心跳、`sync.Pool` 与单测 | — |
 | `backend/internal/admin` | ✅ 已完成 | `/admin/v1/*` 全量控制面 Handler（`auth/{login,logout,me}`、`dashboard/summary`、`tenants`、`virtual-keys`、`models`、`channels` + `circuit/reset`、`routes`、`ledger`）、`OptionalNullable` 三态空值与单测 | — |
-| `backend/internal/server` | ✅ 已完成（第 2–4 阶段） | `ResponseCaptureWriter`（含 `Unwrap()` 穿透测试）、`RequestID`、`slog` 脱敏日志、`Recovery`、`/healthz` & `/readyz`、`DrainCoordinator`、`/v1/*` 数据面与 `AdminAuthMiddleware`（Cookie + Bearer）+ `/admin/v1/*` 控制面路由 | 第 6 周挂载 `/metrics` |
-| `backend/cmd/gateway` | ✅ 已完成（第 2–4 阶段） | 配置加载、PG Fail-Fast + 快照预热、`AdminUser` 首次引导初始化、Redis 探测、`admissionAdapter`/`ledgerWorker`/`clusterConfigSyncer` 挂载、`StartPubSubLoop` 集群配置刷新与五步分级优雅停机（含 PG 17 + Redis 7 E2E `-race` 验证） | 第 6 周挂载 `/metrics` 导出 |
-| `backend/migrations` & `cmd/migrate` | ✅ 初始版就绪 | `00001_init.sql`（7 张核心表与索引）及迁移 CLI，已在 Docker PG 17 实测幂等可重复执行 | 后续按需求增量追加迁移脚本 |
-| `backend/internal/telemetry` | ⏳ 待开始 | 目录规划与窄接口契约已定稿 | 第 6 周实现 `telemetry`（`/metrics`） |
-| `frontend/` | ✅ 已完成（第 5 阶段） | `pnpm` + React 19 + TS 6 + Vite 8 + Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core`；`/login`、五大业务页面、增量 SSE 解析与 Vitest 14 项单测；通过 Lint/TSC/Test/Build 与真实浏览器全栈联调 | 第 6 周补齐生产 Nginx SSE 反代与可选 `embed.FS` 单二进制打包 |
-| `deploy/` | 🚧 本地容器就绪 | `deploy/docker-compose.yml`（`postgres:17-alpine` `:5432` + `redis:7-alpine` `:6379` + 健康检查）与 `init.sql` | 第 6 周补齐前后端 Dockerfile 与生产 Nginx SSE 反代配置 |
-| `bench/` | ⏳ 待开始 | 规范已在 [observability-and-benchmark.md](subsystems/observability-and-benchmark.md) 定稿 | 第 6 周实现 Mock 上游、FastAPI 基线与压测脚本 |
+| `backend/internal/server` | ✅ 已完成 | `ResponseCaptureWriter`（含 `Unwrap()` 穿透测试）、`RequestID`、`HTTPMetricsMiddleware`、`slog` 脱敏日志、`Recovery`、`/healthz` & `/readyz`、`/metrics`、可选 `/debug/pprof/*`、`NoRoute` SPA Fallback 与完整中间件链单测 | — |
+| `backend/cmd/gateway` | ✅ 已完成 | 配置加载、PG Fail-Fast + 快照预热、`AdminUser` 引导初始化、Redis 探测、`telemetry.Provider` 与 `webui.Handler()` 装配、`StartPubSubLoop` 刷新与五步分级优雅停机（含 PG 17 + Redis 7 E2E `-race` 验证） | — |
+| `backend/migrations` & `cmd/migrate` | ✅ 已完成 | `00001_init.sql`（7 张核心表与索引）及迁移 CLI，已在 Docker PG 17 实测幂等可重复执行 | 后续按 v2.0 需求增量追加迁移 |
+| `backend/internal/telemetry` | ✅ 已完成 | 锁定 `semconv/v1.37.0/genaiconv` 导出 4 个 OTel GenAI Histogram（自定义桶边界、`WithoutScopeInfo`/`WithoutTargetInfo`）及 `gateway_*` 无锁 Collector、可选 Bearer 鉴权与 `-race` 单测 | — |
+| `backend/internal/webui` | ✅ 已完成 | `embed_webui` / `!embed_webui` 双 Build Tag 隔离、`SPAHandler`（`/assets/*` 强缓存 + `index.html` `no-cache`）与保留 `/v1`/`/admin/v1` JSON 404 路由守卫单测 | — |
+| `frontend/` | ✅ 已完成 | `pnpm` + React 19 + TS 6 + Vite 8 + Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core`；`/login`、五大业务页面、增量 SSE 解析与 Vitest 14 项单测；通过 Lint/TSC/Test/Build 与生产 Nginx 栈实测 | — |
+| `deploy/` & CI | ✅ 已完成 | 本地 `docker-compose.yml`（PG 17 + Redis 7）+ 生产 `docker-compose.prod.yml`、`Dockerfile.backend`、`Dockerfile.frontend`、`nginx.conf`（`/v1/` 关闭缓冲、屏蔽外部 `/metrics` & `/debug/`）与 `.github/workflows/ci.yml` | — |
+| `bench/` | ✅ 已完成 | 独立 `bench/go.mod`、`mock-upstream`（`500ms` TTFT + `20ms` chunk）、`baseline-fastapi`（`uvicorn --workers 2` + 相同 Lua/PG 热路径）、容器化 `runner`（`200/500/1000` 阶梯、双协议、200 路断连归零与 50 租约过期回收 100%）与 `docker-compose.bench.yml` | — |
 
 ---
 
@@ -61,13 +62,31 @@ make frontend-lint
 make frontend-test
 make frontend-build
 make frontend-dev
+
+# 6. 单二进制构建、对照压测与生产容器启停
+make build-single
+make bench
+make prod-up
 ```
 
 ---
 
-## 4. 下一步行动（Next Up）
+## 4. 同机实测基准摘要 (`make bench`)
 
-- **目标**：第 6 阶段 — 可观测性、可复现基准压测与生产部署收口：
-  - `backend/internal/telemetry`：暴露锁定版本 OpenTelemetry GenAI 标准指标（`/metrics`），并接入 `admission`/`ledger`/`relay` 统计计数器；
-  - `bench/`：实现确定性双协议 SSE Mock 上游、等价 Python FastAPI 异步对照服务与同机压测脚本；
-  - `deploy/` & `Makefile`：补齐前后端生产 Dockerfile、Nginx SSE 反代配置、`make build-single`（`embed.FS`）与 GitHub Actions CI。
+> 环境：`Linux 7.0.14-linuxkit aarch64`（Docker 容器限额 `2 vCPU / 512MiB`），`mock-upstream` 注入固定 `500 ms` TTFT + `20 ms` × `20` chunks。详细 JSON/Markdown 报告见 `bench/results/latest-report.md`（可随时运行 `make bench` 复现）。
+
+| 场景 | Go 网关 P95 / P99 附加延迟 | Go Peak RSS | Go 成功率 | FastAPI 基线 P95 / P99 附加延迟 | FastAPI Peak RSS | FastAPI 成功率 |
+| :--- | :--- | ---: | ---: | :--- | ---: | ---: |
+| Chat Completions `200` 并发 | `49.32 ms` / `51.31 ms` | `37.1 MiB` | `400/400` | `964.22 ms` / `1041.48 ms` | `146.0 MiB` | `400/400` |
+| Chat Completions `500` 并发 | `28.38 ms` / `29.36 ms` | `74.4 MiB` | `1000/1000` | `5632.35 ms` / `5835.07 ms` | `155.4 MiB` | `1000/1000` |
+| Chat Completions `1000` 并发 | `39.10 ms` / `48.11 ms` | `142.7 MiB` | `2000/2000` | `11460.85 ms` / `11740.66 ms` | `196.4 MiB` | `1996/2000` |
+| Responses `500` 并发（透传 / 跨协议翻译） | `43.35 ms` / `44.88 ms` (P95) | `139.5 MiB` / `111.5 MiB` | `100%` | `6704.17 ms`（透传） / — | — | `100%` |
+
+- **断连 Goroutine 归零**：`200` 并发 SSE 流半途强制断连后，`gateway_active_sse_streams == 0`，`/debug/pprof/goroutine` 从 `140` 回落至 `12`（`0` 个残留 `relay` 协程）；
+- **Lua 租约回收**：`lease_ttl=2s` 下注入 `50` 条未结算过期租约，触发限流 `429` 后到期恢复，`gateway_redis_lease_swept_total` 精确增量 `+50`（`100%` 回收）。
+
+---
+
+## 5. 下一步方向（v2.0 演进预留）
+
+- v1.0 已全部收口，后续可扩展方向见 [roadmap.md](roadmap.md) 第 2 节（无状态 MCP 工具控制面、Anthropic / 华为 MaaS 适配器、Exact Hash Cache、自适应 Token 预留上限）。
