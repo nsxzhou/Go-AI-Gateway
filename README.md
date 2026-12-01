@@ -2,7 +2,7 @@
 
 高并发多租户 AI 网关与全栈管理控制台（前后端分离：`backend/` + `frontend/`）。
 
-> **当前阶段说明**：已完成**第 3 阶段**——`internal/admission`（Redis Lua `Reserve -> Commit -> Expire`、有界 32 条过期清扫、整数余数令牌桶、`{tenant_id}` Hash Tag 与 `1/N` 本地降级）及 `internal/ledger`（4096 有界异步通道、单事务 CTE 幂等落盘与停机排空）已全量接入 `relay` 与 `cmd/gateway`，并通过 `miniredis`、真实 Redis 7 与 PostgreSQL 17 的 `-race` 测试；下一步进入第 4 阶段（多候选权重切流、三态熔断器与 `/admin/v1/*` 控制面）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
+> **当前阶段说明**：已完成**第 4 阶段**——`internal/relay` 优先级/权重不放回调度、本地三态熔断器（`Closed`/`Open`/`Half-Open`）与共享首字节总预算退避切流，以及 `internal/store` / `internal/auth` / `internal/admin` 的全量 `/admin/v1/*` 控制面 CRUD、Admin JWT/Cookie 鉴权与 Redis Pub/Sub `gw:config:reload` 配置刷新均已全链路接入，并通过真实 PostgreSQL 17 与 Redis 7 的端到端 `-race` 测试；下一步进入第 5 阶段（`frontend/` 五大管理控制台页面与双协议 Playground 联调）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
 > 注：仓库目录沿用 `Go-AI-MCP-Gateway` 命名，但经架构收敛后，**v1.0 聚焦新版/旧版 OpenAI 双协议网关与全栈控制台**，MCP 工具网关演进规划见 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 核心定位与特性
