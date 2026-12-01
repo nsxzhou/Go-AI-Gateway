@@ -19,6 +19,7 @@ const MasterKeySize = 32
 // Config holds static infrastructure configuration loaded once at startup.
 type Config struct {
 	Server    ServerConfig    `yaml:"server"`
+	Relay     RelayConfig     `yaml:"relay"`
 	Postgres  PostgresConfig  `yaml:"postgres"`
 	Redis     RedisConfig     `yaml:"redis"`
 	Admission AdmissionConfig `yaml:"admission"`
@@ -33,6 +34,16 @@ type ServerConfig struct {
 	DrainWait         time.Duration `yaml:"drain_wait"`
 	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
 	NonStreamTimeout  time.Duration `yaml:"non_stream_timeout"`
+}
+
+// RelayConfig controls upstream dial/stream deadlines, SSE heartbeats, body bounds, and snapshot refresh cadence.
+type RelayConfig struct {
+	DialTimeout             time.Duration `yaml:"dial_timeout"`
+	FirstByteTimeout        time.Duration `yaml:"first_byte_timeout"`
+	UpstreamIdleTimeout     time.Duration `yaml:"upstream_idle_timeout"`
+	HeartbeatInterval       time.Duration `yaml:"heartbeat_interval"`
+	MaxRequestBodyBytes     int64         `yaml:"max_request_body_bytes"`
+	SnapshotRefreshInterval time.Duration `yaml:"snapshot_refresh_interval"`
 }
 
 // PostgresConfig configures the authoritative control-plane and ledger database pool.
@@ -76,6 +87,14 @@ func Default() Config {
 			DrainWait:         3 * time.Second,
 			ShutdownTimeout:   15 * time.Second,
 			NonStreamTimeout:  30 * time.Second,
+		},
+		Relay: RelayConfig{
+			DialTimeout:             5 * time.Second,
+			FirstByteTimeout:        30 * time.Second,
+			UpstreamIdleTimeout:     60 * time.Second,
+			HeartbeatInterval:       15 * time.Second,
+			MaxRequestBodyBytes:     4 << 20, // 4 MiB
+			SnapshotRefreshInterval: 10 * time.Second,
 		},
 		Postgres: PostgresConfig{
 			MaxConns: 20,
@@ -173,6 +192,18 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		*dst = int32(n)
 		return nil
 	}
+	setInt64 := func(key string, dst *int64) error {
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			return nil
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid int64 for %s: %w", key, err)
+		}
+		*dst = n
+		return nil
+	}
 
 	setStr("GATEWAY_SERVER_LISTEN_ADDR", &c.Server.ListenAddr)
 	setStr("GATEWAY_POSTGRES_DSN", &c.Postgres.DSN)
@@ -192,6 +223,11 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		{"GATEWAY_SERVER_DRAIN_WAIT", &c.Server.DrainWait},
 		{"GATEWAY_SERVER_SHUTDOWN_TIMEOUT", &c.Server.ShutdownTimeout},
 		{"GATEWAY_SERVER_NON_STREAM_TIMEOUT", &c.Server.NonStreamTimeout},
+		{"GATEWAY_RELAY_DIAL_TIMEOUT", &c.Relay.DialTimeout},
+		{"GATEWAY_RELAY_FIRST_BYTE_TIMEOUT", &c.Relay.FirstByteTimeout},
+		{"GATEWAY_RELAY_UPSTREAM_IDLE_TIMEOUT", &c.Relay.UpstreamIdleTimeout},
+		{"GATEWAY_RELAY_HEARTBEAT_INTERVAL", &c.Relay.HeartbeatInterval},
+		{"GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL", &c.Relay.SnapshotRefreshInterval},
 		{"GATEWAY_ADMISSION_LEASE_TTL", &c.Admission.LeaseTTL},
 		{"GATEWAY_JWT_TTL", &c.Security.JWTTTL},
 	}
@@ -199,6 +235,10 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		if err := setDur(f.key, f.dst); err != nil {
 			return err
 		}
+	}
+
+	if err := setInt64("GATEWAY_RELAY_MAX_REQUEST_BODY_BYTES", &c.Relay.MaxRequestBodyBytes); err != nil {
+		return err
 	}
 
 	if err := setInt32("GATEWAY_POSTGRES_MAX_CONNS", &c.Postgres.MaxConns); err != nil {
@@ -240,6 +280,24 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.NonStreamTimeout <= 0 {
 		errs = append(errs, errors.New("server.non_stream_timeout must be positive"))
+	}
+	if c.Relay.DialTimeout <= 0 {
+		errs = append(errs, errors.New("relay.dial_timeout must be positive"))
+	}
+	if c.Relay.FirstByteTimeout <= 0 {
+		errs = append(errs, errors.New("relay.first_byte_timeout must be positive"))
+	}
+	if c.Relay.UpstreamIdleTimeout <= 0 {
+		errs = append(errs, errors.New("relay.upstream_idle_timeout must be positive"))
+	}
+	if c.Relay.HeartbeatInterval <= 0 {
+		errs = append(errs, errors.New("relay.heartbeat_interval must be positive"))
+	}
+	if c.Relay.MaxRequestBodyBytes <= 0 {
+		errs = append(errs, errors.New("relay.max_request_body_bytes must be positive"))
+	}
+	if c.Relay.SnapshotRefreshInterval <= 0 {
+		errs = append(errs, errors.New("relay.snapshot_refresh_interval must be positive"))
 	}
 
 	if strings.TrimSpace(c.Postgres.DSN) == "" {

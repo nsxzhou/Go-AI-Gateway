@@ -24,9 +24,12 @@ security:
   jwt_secret: "yaml-jwt-secret-123456"
 `)
 	env := map[string]string{
-		"GATEWAY_SERVER_LISTEN_ADDR": ":18080",
-		"GATEWAY_ADMISSION_LEASE_TTL": "90s",
-		"GATEWAY_REDIS_PASSWORD":      "redis-secret",
+		"GATEWAY_SERVER_LISTEN_ADDR":             ":18080",
+		"GATEWAY_RELAY_FIRST_BYTE_TIMEOUT":       "45s",
+		"GATEWAY_RELAY_MAX_REQUEST_BODY_BYTES":   "8388608",
+		"GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL": "20s",
+		"GATEWAY_ADMISSION_LEASE_TTL":            "90s",
+		"GATEWAY_REDIS_PASSWORD":                 "redis-secret",
 	}
 
 	cfg, err := LoadFromBytes(yamlData, func(k string) string { return env[k] })
@@ -39,6 +42,21 @@ security:
 	}
 	if cfg.Server.DrainWait != 5*time.Second {
 		t.Fatalf("DrainWait = %v, want 5s", cfg.Server.DrainWait)
+	}
+	if cfg.Relay.DialTimeout != 5*time.Second {
+		t.Fatalf("Relay.DialTimeout = %v, want 5s default", cfg.Relay.DialTimeout)
+	}
+	if cfg.Relay.FirstByteTimeout != 45*time.Second {
+		t.Fatalf("Relay.FirstByteTimeout = %v, want 45s", cfg.Relay.FirstByteTimeout)
+	}
+	if cfg.Relay.HeartbeatInterval != 15*time.Second {
+		t.Fatalf("Relay.HeartbeatInterval = %v, want 15s default", cfg.Relay.HeartbeatInterval)
+	}
+	if cfg.Relay.MaxRequestBodyBytes != 8388608 {
+		t.Fatalf("Relay.MaxRequestBodyBytes = %d, want 8388608", cfg.Relay.MaxRequestBodyBytes)
+	}
+	if cfg.Relay.SnapshotRefreshInterval != 20*time.Second {
+		t.Fatalf("Relay.SnapshotRefreshInterval = %v, want 20s", cfg.Relay.SnapshotRefreshInterval)
 	}
 	if cfg.Admission.LeaseTTL != 90*time.Second {
 		t.Fatalf("LeaseTTL = %v, want 90s", cfg.Admission.LeaseTTL)
@@ -106,6 +124,10 @@ func TestLoadFromBytesFailFastValidation(t *testing.T) {
 		{
 			name: "short jwt secret",
 			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: 'short'\n",
+		},
+		{
+			name: "invalid relay body limit",
+			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nrelay:\n  max_request_body_bytes: 0\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
 		},
 	}
 
