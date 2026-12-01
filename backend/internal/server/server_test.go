@@ -23,6 +23,9 @@ import (
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/telemetry"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/webui"
+	"testing/fstest"
 )
 
 type deadlineFlushSpyWriter struct {
@@ -65,6 +68,7 @@ func TestResponseCaptureUnwrapThroughFullMiddlewareChain(t *testing.T) {
 	engine := gin.New()
 	engine.Use(
 		RequestIDMiddleware(),
+		HTTPMetricsMiddleware(func(string, int) {}),
 		AccessLogMiddleware(slog.New(slog.NewJSONHandler(io.Discard, nil))),
 		RecoveryMiddleware(slog.New(slog.NewJSONHandler(io.Discard, nil))),
 	)
@@ -98,6 +102,7 @@ func TestRecoveryMiddlewareAbortHandlerAndWrittenStream(t *testing.T) {
 	engine := gin.New()
 	engine.Use(
 		RequestIDMiddleware(),
+		HTTPMetricsMiddleware(func(string, int) {}),
 		AccessLogMiddleware(slog.New(slog.NewJSONHandler(io.Discard, nil))),
 		RecoveryMiddleware(slog.New(slog.NewJSONHandler(io.Discard, nil))),
 	)
@@ -437,5 +442,111 @@ func TestAdminAuthMiddlewareCookieAndBearer(t *testing.T) {
 	if recBearer.Code != http.StatusOK || !strings.Contains(recBearer.Body.String(), `"admin"`) {
 		t.Fatalf("bearer auth failed: code=%d body=%s", recBearer.Code, recBearer.Body.String())
 	}
+}
+
+func TestRouterTelemetryPprofAndWebUIFallback(t *testing.T) {
+	snapStore := store.NewStaticSnapshotStore(&store.RoutingSnapshot{})
+	authenticator, err := auth.NewSnapshotAuthenticator(snapStore)
+	if err != nil {
+		t.Fatalf("NewSnapshotAuthenticator: %v", err)
+	}
+	relaySvc, err := relay.NewService(
+		&stubRelayResolver{},
+		nil,
+		nil,
+		config.Default().Relay,
+		config.Default().Server,
+		config.Default().Admission,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("relay.NewService: %v", err)
+	}
+
+	telCfg := config.TelemetryConfig{
+		MetricsEnabled: true,
+		PprofEnabled:   false,
+	}
+	tp, err := telemetry.NewProvider(telCfg, telemetry.CollectorSources{})
+	if err != nil {
+		t.Fatalf("telemetry.NewProvider: %v", err)
+	}
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+
+	spa := webui.NewSPAHandler(fstest.MapFS{
+		"index.html": {Data: []byte("<html>SPA</html>")},
+	})
+
+	eng, err := NewEngine(RouterDeps{
+		Logger:          slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		ServerConfig:    config.Default().Server,
+		TelemetryConfig: telCfg,
+		Authenticator:   authenticator,
+		Relay:           relaySvc,
+		MetricsHandler:  tp.MetricsHandler(),
+		HTTPMetrics:     tp.RecordHTTPRequest,
+		WebUIHandler:    spa,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	// SPA route returns embedded HTML.
+	recSPA := httptest.NewRecorder()
+	eng.ServeHTTP(recSPA, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	if recSPA.Code != http.StatusOK || !strings.Contains(recSPA.Body.String(), "SPA") {
+		t.Fatalf("expected SPA fallback 200, got %d body=%s", recSPA.Code, recSPA.Body.String())
+	}
+
+	// Unmatched /v1/* route must return JSON 404, never index.html.
+	recV1Miss := httptest.NewRecorder()
+	eng.ServeHTTP(recV1Miss, httptest.NewRequest(http.MethodGet, "/v1/unknown", nil))
+	if recV1Miss.Code != http.StatusNotFound || !strings.Contains(recV1Miss.Body.String(), `"not_found"`) {
+		t.Fatalf("expected JSON 404 for /v1/unknown, got %d body=%s", recV1Miss.Code, recV1Miss.Body.String())
+	}
+
+	// pprof disabled by default -> JSON 404.
+	recPprofOff := httptest.NewRecorder()
+	eng.ServeHTTP(recPprofOff, httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil))
+	if recPprofOff.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 when pprof disabled, got %d", recPprofOff.Code)
+	}
+
+	// /metrics succeeds and records gateway_http_requests_total.
+	recMetrics := httptest.NewRecorder()
+	eng.ServeHTTP(recMetrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if recMetrics.Code != http.StatusOK || !strings.Contains(recMetrics.Body.String(), `gateway_http_requests_total{endpoint="unmatched",status="404"}`) {
+		t.Fatalf("unexpected /metrics response: code=%d body=%s", recMetrics.Code, recMetrics.Body.String())
+	}
+
+	// pprof enabled mounts /debug/pprof/goroutine.
+	telCfgOn := config.TelemetryConfig{MetricsEnabled: false, PprofEnabled: true}
+	engPprof, err := NewEngine(RouterDeps{
+		Logger:          slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		ServerConfig:    config.Default().Server,
+		TelemetryConfig: telCfgOn,
+		Authenticator:   authenticator,
+		Relay:           relaySvc,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine pprof: %v", err)
+	}
+	recPprofOn := httptest.NewRecorder()
+	engPprof.ServeHTTP(recPprofOn, httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug=1", nil))
+	if recPprofOn.Code != http.StatusOK || !strings.Contains(recPprofOn.Body.String(), "goroutine profile") {
+		t.Fatalf("expected goroutine profile 200, got %d body=%s", recPprofOn.Code, recPprofOn.Body.String())
+	}
+}
+
+type stubRelayResolver struct{}
+
+func (*stubRelayResolver) ResolveModel(context.Context, string) (domain.Model, bool) {
+	return domain.Model{}, false
+}
+func (*stubRelayResolver) PlanTargets(context.Context, domain.Model, string) ([]relay.UpstreamTarget, error) {
+	return nil, nil
+}
+func (*stubRelayResolver) ListAllowedModels(context.Context, domain.VirtualKey) []domain.Model {
+	return nil
 }
 

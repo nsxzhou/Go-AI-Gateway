@@ -1,11 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"slices"
+
+	"github.com/google/uuid"
 
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/telemetry"
 )
 
 // snapshotRouteResolver adapts store.SnapshotStore to relay.RouteResolver without
@@ -62,5 +67,39 @@ func (r *snapshotRouteResolver) ListAllowedModels(_ context.Context, vk domain.V
 			out = append(out, m)
 		}
 	}
+	return out
+}
+
+// collectChannelCircuitStates enumerates every Channel from snapStore alongside its live circuit state
+// (defaulting unseen channels to 0=closed) in deterministic name order.
+func collectChannelCircuitStates(
+	snapshots *store.SnapshotStore,
+	live map[uuid.UUID]relay.ChannelCircuitSnapshot,
+) []telemetry.CircuitStateValue {
+	snap := snapshots.Current()
+	if snap == nil || len(snap.ChannelsByID) == 0 {
+		return nil
+	}
+	out := make([]telemetry.CircuitStateValue, 0, len(snap.ChannelsByID))
+	for id, ch := range snap.ChannelsByID {
+		val := 0.0
+		if st, ok := live[id]; ok {
+			switch st.State {
+			case relay.CircuitOpen:
+				val = 1
+			case relay.CircuitHalfOpen:
+				val = 2
+			default:
+				val = 0
+			}
+		}
+		out = append(out, telemetry.CircuitStateValue{
+			ChannelName: ch.Name,
+			StateValue:  val,
+		})
+	}
+	slices.SortFunc(out, func(a, b telemetry.CircuitStateValue) int {
+		return cmp.Compare(a.ChannelName, b.ChannelName)
+	})
 	return out
 }

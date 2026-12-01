@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 
 	"github.com/gin-gonic/gin"
 
@@ -12,22 +13,27 @@ import (
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/webui"
 )
 
 // RouterDeps bundles dependencies required to assemble the HTTP server router.
 type RouterDeps struct {
-	Logger        *slog.Logger
-	ServerConfig  config.ServerConfig
-	Drain         *DrainCoordinator
-	PostgresPing  DependencyPing
-	RedisPing     DependencyPing
-	Authenticator auth.VirtualKeyAuthenticator
-	Relay         *relay.Service
-	AdminSession  *auth.AdminSessionManager
-	AdminHandler  *admin.Handler
+	Logger          *slog.Logger
+	ServerConfig    config.ServerConfig
+	TelemetryConfig config.TelemetryConfig
+	Drain           *DrainCoordinator
+	PostgresPing    DependencyPing
+	RedisPing       DependencyPing
+	Authenticator   auth.VirtualKeyAuthenticator
+	Relay           *relay.Service
+	AdminSession    *auth.AdminSessionManager
+	AdminHandler    *admin.Handler
+	MetricsHandler  http.Handler
+	HTTPMetrics     func(endpoint string, status int)
+	WebUIHandler    http.Handler
 }
 
-// NewEngine constructs the Gin router with Unwrap()-safe middlewares, probes, /v1 data-plane, and optional /admin/v1 endpoints.
+// NewEngine constructs the Gin router with Unwrap()-safe middlewares, probes, /v1 data-plane, optional /metrics, pprof, /admin/v1, and WebUI fallback.
 func NewEngine(deps RouterDeps) (*gin.Engine, error) {
 	if deps.Authenticator == nil {
 		return nil, errors.New("authenticator must not be nil")
@@ -43,12 +49,30 @@ func NewEngine(deps RouterDeps) (*gin.Engine, error) {
 	engine := gin.New()
 	engine.Use(
 		RequestIDMiddleware(),
+		HTTPMetricsMiddleware(deps.HTTPMetrics),
 		AccessLogMiddleware(deps.Logger),
 		RecoveryMiddleware(deps.Logger),
 	)
 
 	engine.GET("/healthz", HealthzHandler)
 	engine.GET("/readyz", ReadyzHandler(deps.Drain, deps.PostgresPing, deps.RedisPing))
+
+	if deps.TelemetryConfig.MetricsEnabled && deps.MetricsHandler != nil {
+		engine.GET("/metrics", gin.WrapH(deps.MetricsHandler))
+	}
+
+	if deps.TelemetryConfig.PprofEnabled {
+		pprofGroup := engine.Group("/debug/pprof")
+		pprofGroup.GET("/", gin.WrapF(pprof.Index))
+		pprofGroup.GET("/cmdline", gin.WrapF(pprof.Cmdline))
+		pprofGroup.GET("/profile", gin.WrapF(pprof.Profile))
+		pprofGroup.GET("/symbol", gin.WrapF(pprof.Symbol))
+		pprofGroup.POST("/symbol", gin.WrapF(pprof.Symbol))
+		pprofGroup.GET("/trace", gin.WrapF(pprof.Trace))
+		for _, name := range []string{"allocs", "block", "goroutine", "heap", "mutex", "threadcreate"} {
+			pprofGroup.GET("/"+name, gin.WrapH(pprof.Handler(name)))
+		}
+	}
 
 	v1 := engine.Group("/v1")
 	v1.Use(VirtualKeyAuthMiddleware(deps.Authenticator))
@@ -109,6 +133,21 @@ func NewEngine(deps RouterDeps) (*gin.Engine, error) {
 				authed.GET("/ledger", deps.AdminHandler.ListLedger)
 			}
 		}
+	}
+
+	if deps.WebUIHandler != nil {
+		engine.NoRoute(func(c *gin.Context) {
+			if webui.IsReservedGatewayPath(c.Request.URL.Path) || (c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) {
+				c.JSON(http.StatusNotFound, gin.H{
+					"error": gin.H{
+						"code":    "not_found",
+						"message": "route not found",
+					},
+				})
+				return
+			}
+			deps.WebUIHandler.ServeHTTP(c.Writer, c.Request)
+		})
 	}
 
 	return engine, nil

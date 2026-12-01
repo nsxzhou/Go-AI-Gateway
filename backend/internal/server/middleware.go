@@ -47,6 +47,22 @@ func RequestIDFromGin(c *gin.Context) string {
 	return ""
 }
 
+// HTTPMetricsMiddleware records request counts by normalized route template and HTTP status code
+// without wrapping c.Writer, keeping the ResponseController Unwrap() chain intact.
+func HTTPMetricsMiddleware(record func(endpoint string, status int)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		if record == nil {
+			return
+		}
+		endpoint := c.FullPath()
+		if endpoint == "" {
+			endpoint = "unmatched"
+		}
+		record(endpoint, c.Writer.Status())
+	}
+}
+
 // AccessLogMiddleware wraps c.Writer with an Unwrap()-compliant capture writer and logs
 // privacy-safe structured request metadata via slog (never logging bodies or credentials).
 func AccessLogMiddleware(logger *slog.Logger) gin.HandlerFunc {

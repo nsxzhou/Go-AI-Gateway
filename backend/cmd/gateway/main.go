@@ -25,6 +25,8 @@ import (
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/server"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/telemetry"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/webui"
 )
 
 func main() {
@@ -119,6 +121,39 @@ func run() error {
 		return fmt.Errorf("init relay service: %w", err)
 	}
 
+	telemetryProvider, err := telemetry.NewProvider(cfg.Telemetry, telemetry.CollectorSources{
+		AdmissionStats: func() telemetry.AdmissionStats {
+			st := admissionCtrl.Stats()
+			return telemetry.AdmissionStats{
+				AllowedTotal:         st.AllowedTotal,
+				RejectedQuotaTotal:   st.RejectedQuotaTotal,
+				RejectedRateTotal:    st.RejectedRateTotal,
+				Rejected400Total:     st.Rejected400Total,
+				DegradedLocalTotal:   st.DegradedLocalTotal,
+				RedisLeaseSweptTotal: st.RedisLeaseSweptTotal,
+			}
+		},
+		LedgerStats: func() telemetry.LedgerStats {
+			st := ledgerWorker.Stats()
+			return telemetry.LedgerStats{
+				DroppedTotal: st.DroppedTotal,
+				QueueDepth:   st.QueueDepth,
+			}
+		},
+		CircuitStates: func() []telemetry.CircuitStateValue {
+			return collectChannelCircuitStates(snapStore, relaySvc.CircuitSnapshots())
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("init telemetry provider: %w", err)
+	}
+	defer func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer shutCancel()
+		_ = telemetryProvider.Shutdown(shutCtx)
+	}()
+	relaySvc.SetTelemetry(telemetryProvider)
+
 	adminRepo, err := store.NewAdminRepository(pgPool, cipher)
 	if err != nil {
 		return fmt.Errorf("init admin repository: %w", err)
@@ -144,15 +179,19 @@ func run() error {
 
 	drain := server.NewDrainCoordinator()
 	engine, err := server.NewEngine(server.RouterDeps{
-		Logger:        logger,
-		ServerConfig:  cfg.Server,
-		Drain:         drain,
-		PostgresPing:  pgPool.Ping,
-		RedisPing:     func(ctx context.Context) error { return redisClient.Ping(ctx).Err() },
-		Authenticator: authenticator,
-		Relay:         relaySvc,
-		AdminSession:  adminSessions,
-		AdminHandler:  adminHandler,
+		Logger:          logger,
+		ServerConfig:    cfg.Server,
+		TelemetryConfig: cfg.Telemetry,
+		Drain:           drain,
+		PostgresPing:    pgPool.Ping,
+		RedisPing:       func(ctx context.Context) error { return redisClient.Ping(ctx).Err() },
+		Authenticator:   authenticator,
+		Relay:           relaySvc,
+		AdminSession:    adminSessions,
+		AdminHandler:    adminHandler,
+		MetricsHandler:  telemetryProvider.MetricsHandler(),
+		HTTPMetrics:     telemetryProvider.RecordHTTPRequest,
+		WebUIHandler:    webui.Handler(),
 	})
 	if err != nil {
 		return fmt.Errorf("init router engine: %w", err)

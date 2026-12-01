@@ -7,7 +7,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/telemetry"
 )
 
 func TestSnapshotRouteResolver(t *testing.T) {
@@ -78,5 +80,23 @@ func TestSnapshotRouteResolver(t *testing.T) {
 	allowed := resolver.ListAllowedModels(context.Background(), vk)
 	if len(allowed) != 1 || allowed[0].Name != "gpt-4o" {
 		t.Fatalf("unexpected allowed models: %+v", allowed)
+	}
+
+	states := collectChannelCircuitStates(resolver.snapshots, map[uuid.UUID]relay.ChannelCircuitSnapshot{
+		chRespOnly.ID: {ChannelID: chRespOnly.ID, State: relay.CircuitOpen},
+		chChatOnly.ID: {ChannelID: chChatOnly.ID, State: relay.CircuitHalfOpen},
+	})
+	want := []telemetry.CircuitStateValue{
+		{ChannelName: "chat-only", StateValue: 2},
+		{ChannelName: "disabled-ch", StateValue: 0},
+		{ChannelName: "resp-only", StateValue: 1},
+	}
+	if len(states) != len(want) {
+		t.Fatalf("len(states) = %d, want %d", len(states), len(want))
+	}
+	for i := range want {
+		if states[i] != want[i] {
+			t.Fatalf("states[%d] = %+v, want %+v", i, states[i], want[i])
+		}
 	}
 }
