@@ -15,16 +15,21 @@ export class ApiClientError extends Error {
 export interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
+  /**
+   * When true, HTTP 401 does not fire the global admin unauthorized handler.
+   * Used for login attempts and initial /auth/me session probes.
+   */
+  suppressUnauthorized?: boolean;
 }
 
 let unauthorizedHandler: (() => void) | null = null;
 
-/** Registers a global callback invoked whenever an API call returns HTTP 401. */
+/** Registers a global callback invoked whenever a guarded control-plane API call returns HTTP 401. */
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-function buildUrl(path: string, query?: RequestOptions["query"]): string {
+export function buildUrl(path: string, query?: RequestOptions["query"]): string {
   if (!query) {
     return path;
   }
@@ -60,7 +65,7 @@ async function parseError(response: Response): Promise<ApiClientError> {
 
 /** Sends a JSON request using native fetch with HttpOnly cookie credentials enabled. */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { body, query, headers, ...init } = options;
+  const { body, query, headers, suppressUnauthorized = false, ...init } = options;
   const finalHeaders = new Headers(headers);
 
   let serializedBody: BodyInit | undefined;
@@ -78,7 +83,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     body: serializedBody,
   });
 
-  if (response.status === 401 && unauthorizedHandler) {
+  if (response.status === 401 && !suppressUnauthorized && unauthorizedHandler) {
     unauthorizedHandler();
   }
 
