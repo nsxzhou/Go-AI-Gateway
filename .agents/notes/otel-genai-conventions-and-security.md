@@ -12,7 +12,8 @@
   - 每输出 Token 间隔延迟：`gen_ai.server.time_per_output_token`（Histogram，单位 **秒 `s`**）
   - Token 用量：`gen_ai.client.token.usage`（Histogram，单位 `token`，标签 `gen_ai.token.type` 为 `input`/`output`）
   - 端到端操作时长：`gen_ai.client.operation.duration`（Histogram，单位 **秒 `s`**）
-- 由于 OpenTelemetry GenAI 语义规范仍在持续演进（Development 阶段），项目 `backend/go.mod` 与 `internal/telemetry` 必须显式锁定依赖包版本号，并在注释中注明所对齐的规范版本。
+- 由于 OpenTelemetry GenAI 语义规范仍在持续演进（Development 阶段），项目 `backend/go.mod` 与 `internal/telemetry` 必须显式锁定依赖包版本号（如 `semconv/v1.37.0/genaiconv`），并在注释中注明所对齐的规范版本。
+- 注意：`prometheus.WithoutUnits()` 自 OTel Go `v1.38.0` 起已废弃；具体 Prometheus Exporter 单位后缀策略、Histogram 桶边界、ITL 口径与 `TelemetryConfig` 开关详见 [phase6-telemetry-benchmark-and-deploy.md](phase6-telemetry-benchmark-and-deploy.md)。
 
 ---
 
