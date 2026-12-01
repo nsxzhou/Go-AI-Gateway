@@ -97,14 +97,15 @@ Go-AI-MCP-Gateway/
 ```text
 cmd/gateway
   ├── internal/config
-  ├── internal/telemetry
-  ├── internal/store       ──▶ internal/domain
+  ├── internal/telemetry   ──▶ internal/config
+  ├── internal/webui
+  ├── internal/store       ──▶ internal/config, internal/domain
   ├── internal/auth        ──▶ internal/domain, internal/store
-  ├── internal/admission   ──▶ internal/domain
-  ├── internal/ledger      ──▶ internal/domain, internal/store, internal/telemetry
-  ├── internal/relay       ──▶ internal/domain, internal/admission, internal/ledger, internal/telemetry
-  ├── internal/admin       ──▶ internal/domain, internal/store, internal/relay (熔断状态读写)
-  └── internal/server      ──▶ internal/auth, internal/admission, internal/relay, internal/admin, internal/telemetry
+  ├── internal/admission   ──▶ internal/config, internal/domain
+  ├── internal/ledger      ──▶ internal/config, internal/domain
+  ├── internal/relay       ──▶ internal/config, internal/domain
+  ├── internal/admin       ──▶ internal/auth, internal/domain, internal/relay (熔断状态读写), internal/store
+  └── internal/server      ──▶ internal/admin, internal/auth, internal/config, internal/domain, internal/relay, internal/webui
 ```
 
 - `internal/domain` 不得依赖任何外部存储驱动或 HTTP 框架，保持纯粹的实体定义与状态不变量。

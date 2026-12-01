@@ -17,11 +17,13 @@
 
 ### 1.1 网关补充运维指标
 - `gateway_http_requests_total`（按 `endpoint`、状态码统计）
-- `gateway_admission_decisions_total`（按 `decision`: `allowed` | `rejected_quota` | `rejected_400` | `degraded_local` 统计）
+- `gateway_admission_decisions_total`（按 `decision`: `allowed` | `rejected_quota` | `rejected_rate` | `rejected_400` | `degraded_local` 统计）
 - `gateway_redis_lease_swept_total`（每次 `Reserve` 清扫的过期租约累计条数）
 - `gateway_channel_circuit_state`（Gauge：`0=closed`、`1=open`、`2=half_open`）
 - `gateway_ledger_dropped_total` & `gateway_ledger_queue_depth`（监控异步账本背压）
 - `gateway_active_sse_streams`（配合停机与断连后 Goroutine 归零验证）
+
+> 注：OTel Prometheus Exporter 导出文本格式时会将上述 OTel GenAI 指标名自动附带单位后缀（如 `_seconds`、`_tokens`），这是锁定版本 `semconv/v1.37.0/genaiconv` 导出器的标准行为。
 
 ---
 
