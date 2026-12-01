@@ -40,16 +40,17 @@
 
 ---
 
-## 4. UI 设计预留区（待作者后续专项设计）
+## 4. UI 设计定稿与交互落地（第 5 阶段已定稿回填）
 
-> **设计备忘**：v1.0 目标是交付**精致且完整的前后端项目**。当前仅锁定技术底座与信息架构，前端的视觉语言、组件选型与细节交互将在编码前或第 5 周由作者专门细化并回填本节。
+> **设计备忘**：第 5 阶段已完成全部控制台界面设计与联调落地，详细决策背景与工程防坑参见 [.agents/notes/frontend-console-and-playground-design.md](../.agents/notes/frontend-console-and-playground-design.md)。
 
-### 4.1 待作者敲定的视觉与组件决策
-- **审美风格与主题基调**：[待设计 — e.g. 亮/暗色专业基建控制台风格、排版字体体系、主色与语义色阶（成功/降级/熔断告警）]
-- **UI 组件与图表库选型**：[待设计 — e.g. Tailwind CSS + shadcn/ui 或 Ant Design + ECharts / Recharts]
-- **全局布局骨架**：[待设计 — e.g. 左侧收起式导航栏 + 顶部面包屑与时间窗/环境状态条 + 右侧抽屉详情面板]
+### 4.1 已锁定的视觉与组件决策
+- **审美风格与主题基调**：**高精密浅色工程控制台（Precision Light-First Infra Console）**，冷灰白层叠底色（`#f8fafc` / `#ffffff`）、1px 细腻边框（`#e2e8f0`）、全站数字采用 `tabular-nums`、等宽展示 `Request ID` 与密钥前缀，以及高对比度三态熔断色阶（`Closed` 翠绿 / `Half-Open` 琥珀 / `Open` 朱红），并通过 CSS 变量令牌预留未来主题扩展。
+- **UI 组件与图表库选型**：**Tailwind CSS v4（`@tailwindcss/vite`）+ `lucide-react` + 轻量 Radix UI 无头原语（`Dialog`/`Tooltip`）+ `@tanstack/react-query`（控制面服务端状态缓存与失效）+ 按需裁剪 `echarts/core`（`ResizeObserver` 懒加载封装）+ `react-markdown` / `remark-gfm`**；单元测试采用 **Vitest + React Testing Library (`jsdom`)**。
+- **全局布局与文案规范**：**左侧可折叠侧边栏 + 顶部状态栏（含页面标题、30s 轮询 `GET /readyz` 就绪徽章、管理员身份与登出）+ 右侧 Slide-over 详情/编辑抽屉**；采用中文界面文案并严格保留 [GLOSSARY.md](../GLOSSARY.md) 标准英文领域词汇。
 
-### 4.2 精致感兜底交互清单（后续 UI 设计需覆盖）
-1. **完备的状态反馈**：每个数据列表与图表必须具备骨架屏加载态（Skeleton）、无数据空状态引导（Empty State，如首次引导配置 `Channel`）、接口报错重试条，以及异步按钮防连击锁定态；
-2. **密钥安全 UX**：创建 `Virtual Key` 后的“仅此一次明文展示”高对比提醒卡片；编辑 `Channel` 时“留空表示保持原有加密密钥不变”的表单语义；
-3. **Playground 流式质感**：Markdown 代码块渲染、思考/流式增量平滑滚动、右侧固定遥测抽屉（实时跳动 TTFT、收到事件数、结算后实际 Token 细分），以及切换 `Responses API` 时自动提示“当前网关为无状态模式，不支持 `previous_response_id`”的微提示。
+### 4.2 已落地的交互与安全清单
+1. **完备的状态反馈**：全部列表与图表配备骨架屏（`SkeletonRows`）、空状态引导（`EmptyState`）、错误重试条（`ErrorBanner`）及异步提交防连击锁定态（`Button loading`）；
+2. **控制面与数据面 401 隔离**：`POST /admin/v1/auth/login`、`GET /admin/v1/auth/me` 与 `/v1/*` Playground 均与管理员全局 401 登出拦截器完全隔离；
+3. **密钥与三态空值 UX**：`Virtual Key` 签发后弹出“仅此一次明文展示”锁闭模态框（带入 Playground 仅写入标签页 `sessionStorage`）；`Tenant` 与 `Virtual Key` 表单显式开关区分省略与 `null`（`total_quota_tokens` / `expires_at`）；编辑 `Channel` 时 `api_key` 留空不提交以保留密文；
+4. **Playground 流式质感**：Safe Markdown 代码块渲染、增量 `TTFT` / 总耗时 / 帧计数遥测、带内错误帧横幅、`AbortController` 实时中断以及“带高亮跳转 Ledger 详情抽屉”闭环。

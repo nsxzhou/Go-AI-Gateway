@@ -2,7 +2,7 @@
 
 高并发多租户 AI 网关与全栈管理控制台（前后端分离：`backend/` + `frontend/`）。
 
-> **当前阶段说明**：已完成**第 4 阶段**——`internal/relay` 优先级/权重不放回调度、本地三态熔断器（`Closed`/`Open`/`Half-Open`）与共享首字节总预算退避切流，以及 `internal/store` / `internal/auth` / `internal/admin` 的全量 `/admin/v1/*` 控制面 CRUD、Admin JWT/Cookie 鉴权与 Redis Pub/Sub `gw:config:reload` 配置刷新均已全链路接入，并通过真实 PostgreSQL 17 与 Redis 7 的端到端 `-race` 测试；下一步进入第 5 阶段（`frontend/` 五大管理控制台页面与双协议 Playground 联调）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
+> **当前阶段说明**：已完成**第 5 阶段**——`frontend/` 管理控制台（`Login`、`Dashboard` ECharts 监控与 15s 自动刷新、`Tenants & Virtual Keys` 三态空值与一次性密钥弹窗、`Models / Channels / Routes` 阶梯权重拓扑、`Ledger` 多维分页详情抽屉，以及基于原生 `fetch` + `ReadableStream` + `AbortController` 的双协议 SSE `Playground`）已全量实现并通过 Vitest 单测及真实 PG 17 / Redis 7 / Go 网关 / 浏览器端到端联调；下一步进入第 6 阶段（`/metrics` OTel GenAI 指标、`bench/` 对照压测、生产容器与单二进制打包）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
 > 注：仓库目录沿用 `Go-AI-MCP-Gateway` 命名，但经架构收敛后，**v1.0 聚焦新版/旧版 OpenAI 双协议网关与全栈控制台**，MCP 工具网关演进规划见 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 核心定位与特性
@@ -30,7 +30,7 @@ Go-AI-MCP-Gateway/
 │   └── subsystems/           # 准入账本、路由流控、数据模型、可观测与压测规范
 ├── .agents/notes/            # 代码装不下的工程踩坑与底层细节备忘
 ├── backend/                  # Go 1.27+ 控制面与数据面后端 (Gin + net/http)
-├── frontend/                 # React + TypeScript + Vite 管理控制台（骨架就绪，UI 细节第 5 周细化）
+├── frontend/                 # React + TypeScript + Vite 管理控制台（已完成第 5 阶段全部页面与单测）
 ├── deploy/                   # Docker Compose 编排（PG 17 + Redis 7 已就绪，生产编排后续补齐）
 └── bench/                    # [规划中] 确定性 SSE Mock 上游、FastAPI 基线对照与压测脚本
 ```

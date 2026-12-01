@@ -1,6 +1,6 @@
 # 项目当前状态与进度看板 (Status)
 
-> **当前阶段**：已完成 **第 4 阶段**（`internal/relay` 优先级/权重不放回切流、本地三态熔断器与共享首字节预算、`internal/store` PG 控制面 CRUD 与 Redis Pub/Sub `gw:config:reload`、`internal/auth` Admin JWT / HttpOnly Cookie 会话、`internal/admin` 全量 `/admin/v1/*` 接口以及 `server`/`cmd/gateway` 全链路接线与实测），下一步进入 **第 5 阶段**（`frontend/` 五大管理控制台页面与双协议 SSE Playground 联调）。
+> **当前阶段**：已完成 **第 5 阶段**（`frontend/` 管理控制台全量实现与端到端联调——含基于 Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core` 的可折叠导航骨架、`/readyz` 探针条、`/login` 与 401 会话隔离、`Dashboard` 监控总览、`Tenants & Virtual Keys` 三态空值与一次性密钥安全弹窗、`Models & Channels & Routes` 阶梯权重拓扑、`Ledger` 多维分页与详情抽屉、以及基于原生 `fetch` + `ReadableStream` + `AbortController` 的双协议 SSE `Playground`，已通过 Vitest 14 项单测与真实 PG 17 / Redis 7 / Go 网关 / Chromium 浏览器全流程实测），下一步进入 **第 6 阶段**（`/metrics` OTel GenAI 指标、`bench/` 确定性对照压测、生产容器编排、`make build-single` 与 CI）。
 > 里程碑总览见 [roadmap.md](roadmap.md)，编码约束见 [AGENTS.md](../AGENTS.md)。
 
 ---
@@ -9,7 +9,7 @@
 
 | 模块 / 目录 | 状态 | 已完成内容 | 当前缺口 / 下一步 |
 | :--- | :--- | :--- | :--- |
-| `Makefile` & 示例配置 | ✅ 已完成 | `tidy`/`vet`/`test-race`、迁移 CLI、`gateway-run`、Docker 编排与前端命令；`.env.example` 与 `config.example.yaml`（含 `relay:`/`admission:`/`ledger:`） | 后续补充 `build-single`、`bench` 等目标 |
+| `Makefile` & 示例配置 | ✅ 已完成 | `tidy`/`vet`/`test-race`、迁移 CLI、`gateway-run`、Docker 编排与前端命令（含 `frontend-test`）；`.env.example` 与 `config.example.yaml`（含 `relay:`/`admission:`/`ledger:`） | 第 6 周补充 `build-single`、`bench` 等目标 |
 | `backend/internal/config` | ✅ 已完成 | YAML + `GATEWAY_*` 覆盖、`RelayConfig`（含重试与 `CircuitBreakerConfig`）、`AdmissionConfig`（含 `redis_timeout`/`fallback_cooldown`）、`LedgerConfig`、`GATEWAY_MASTER_KEY` Fail-Fast、`Redacted()` 与单测 | — |
 | `backend/internal/domain` | ✅ 已完成 | 纯领域实体（`Tenant`, `VirtualKey`, `Model`, `Channel`, `Route`, `LedgerEntry`, `AdminUser`）、状态枚举与单测 | — |
 | `backend/internal/auth` | ✅ 已完成 | `gw-vk-` 生成、SHA-256 + 常量时间比对、`SnapshotAuthenticator`、`bcrypt` 密码工具、Admin HS256 JWT `AdminSessionManager`（`alg=none` 防护）与单测 | — |
@@ -22,8 +22,8 @@
 | `backend/cmd/gateway` | ✅ 已完成（第 2–4 阶段） | 配置加载、PG Fail-Fast + 快照预热、`AdminUser` 首次引导初始化、Redis 探测、`admissionAdapter`/`ledgerWorker`/`clusterConfigSyncer` 挂载、`StartPubSubLoop` 集群配置刷新与五步分级优雅停机（含 PG 17 + Redis 7 E2E `-race` 验证） | 第 6 周挂载 `/metrics` 导出 |
 | `backend/migrations` & `cmd/migrate` | ✅ 初始版就绪 | `00001_init.sql`（7 张核心表与索引）及迁移 CLI，已在 Docker PG 17 实测幂等可重复执行 | 后续按需求增量追加迁移脚本 |
 | `backend/internal/telemetry` | ⏳ 待开始 | 目录规划与窄接口契约已定稿 | 第 6 周实现 `telemetry`（`/metrics`） |
-| `frontend/` | 🚧 基础骨架就绪 | `pnpm` + React 19 + TS 6 + Vite 8、6 路由占位壳、5 路由 Dev Proxy、`src/api/` 类型与 `fetch` 底座；通过 Lint/TSC/Build | 第 5 周选定 UI/图表库并完成五大业务页面与 Playground |
-| `deploy/` | 🚧 本地容器就绪 | `deploy/docker-compose.yml`（`postgres:17-alpine` `:5432` + `redis:7-alpine` `:6379` + 健康检查）与 `init.sql` | 第 5–6 周补齐前后端 Dockerfile 与生产 Nginx SSE 反代配置 |
+| `frontend/` | ✅ 已完成（第 5 阶段） | `pnpm` + React 19 + TS 6 + Vite 8 + Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core`；`/login`、五大业务页面、增量 SSE 解析与 Vitest 14 项单测；通过 Lint/TSC/Test/Build 与真实浏览器全栈联调 | 第 6 周补齐生产 Nginx SSE 反代与可选 `embed.FS` 单二进制打包 |
+| `deploy/` | 🚧 本地容器就绪 | `deploy/docker-compose.yml`（`postgres:17-alpine` `:5432` + `redis:7-alpine` `:6379` + 健康检查）与 `init.sql` | 第 6 周补齐前后端 Dockerfile 与生产 Nginx SSE 反代配置 |
 | `bench/` | ⏳ 待开始 | 规范已在 [observability-and-benchmark.md](subsystems/observability-and-benchmark.md) 定稿 | 第 6 周实现 Mock 上游、FastAPI 基线与压测脚本 |
 
 ---
@@ -55,9 +55,10 @@ make migrate-status
 make test-race
 make vet
 
-# 5. 前端依赖安装、Lint/类型校验、构建与本地启动 (:5173)
+# 5. 前端依赖安装、Lint/类型校验、单测、构建与本地启动 (:5173)
 make frontend-install
 make frontend-lint
+make frontend-test
 make frontend-build
 make frontend-dev
 ```
@@ -66,5 +67,7 @@ make frontend-dev
 
 ## 4. 下一步行动（Next Up）
 
-- **目标**：第 5 阶段 — 管理控制台前端与全栈联调：
-  - `frontend/`：选定 UI 组件与图表库，完成登录页与五大核心页面（Dashboard 监控总览、Tenants & Virtual Keys 管理、Models & Channels & Routes 路由及熔断操作、Ledger 分页多维审计、双协议 SSE Playground），并与后端 `/admin/v1/*` 及 `/v1/*` 完成端到端联调验收。
+- **目标**：第 6 阶段 — 可观测性、可复现基准压测与生产部署收口：
+  - `backend/internal/telemetry`：暴露锁定版本 OpenTelemetry GenAI 标准指标（`/metrics`），并接入 `admission`/`ledger`/`relay` 统计计数器；
+  - `bench/`：实现确定性双协议 SSE Mock 上游、等价 Python FastAPI 异步对照服务与同机压测脚本；
+  - `deploy/` & `Makefile`：补齐前后端生产 Dockerfile、Nginx SSE 反代配置、`make build-single`（`embed.FS`）与 GitHub Actions CI。

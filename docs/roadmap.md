@@ -14,7 +14,7 @@ v1.0 严格聚焦于 **高并发无状态 OpenAI 双协议 AI 网关 + 前后端
 | **第 2 周** | ✅ 已完成 | 实现 Gin + `net/http` 接入层、`Unwrap()` 包装链路、`/v1/chat/completions` 与 `/v1/responses` 协议解析与适配（含 Responses ↔ Chat Completions 双向请求/事件翻译）、SSE 流控、只读 PG 快照鉴权及 `BaseContext` 分级优雅停机 | `curl -N` 稳定流式输出（含 `Unwrap()` 穿透测试、PG 17 集成与 `SIGTERM` 排水实测）与 `go test -race ./...` 全绿 |
 | **第 3 周** | ✅ 已完成 | 编写 Redis Lua 三阶段准入脚本（`Reserve -> Commit -> Expire`）、有界 32 条过期清扫、`1/N` 本地令牌桶降级及有界异步 `ledger` 通道 | `miniredis`（`SetTime`/`FastForward`）与真实 Redis 7 / PG 17 集成测试全部通过 `go test -race ./...`；断连租约到期配额全额回退 |
 | **第 4 周** | ✅ 已完成 | 补全 `Model -> []Route -> Channel` 优先级/权重调度、三态熔断器（`429`/`5xx` 退避切换、`400`/`401` 零重试）、`/admin/v1/*` 控制面 API、Redis Pub/Sub 配置刷新与管理员 JWT 登录 | 首字节前自动切流与三态熔断验证通过；首字节后模拟上游断流准确发出带内 Error 帧且无二次拼接；Admin API 完整鉴权与 PG 17/Redis 7 E2E 通过 `-race` |
-| **第 5 周** | ⏳ 待开始 | 构建 `frontend/` 五大控制台页面（Dashboard / Tenants&Keys / Models&Channels / Ledger / 双协议 Playground）并完成精细 UI 视觉落地与前后端联调 | 管理员可从零配置 `Channel` → 签发 `Virtual Key` → 在 Playground 发起两种协议的流式对话并在 Ledger 查看 Token 与耗时明细 |
+| **第 5 周** | ✅ 已完成 | 构建 `frontend/` 五大控制台页面（Dashboard / Tenants&Keys / Models&Channels / Ledger / 双协议 Playground）并完成精细 UI 视觉落地与前后端联调 | 管理员可从零配置 `Channel` → 签发 `Virtual Key` → 在 Playground 发起两种协议的流式对话并在 Ledger 查看 Token 与耗时明细 |
 | **第 6 周** | ⏳ 待开始 | 实现 `/metrics`（OTel GenAI 指标）、`bench/` 确定性双协议 SSE Mock 与 Python FastAPI 对照脚本；完成 Docker Compose 分离部署、`make build-single` 与 CI 流水线 | 产出可复现同机对比报告（P95/P99 附加延迟、Peak RSS、Goroutine 归零、租约过期准确率）；GitHub Actions CI 全绿 |
 
 ---
