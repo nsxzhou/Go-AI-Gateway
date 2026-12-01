@@ -7,7 +7,7 @@ server:
   non_stream_timeout: 30s
 
 postgres:
-  dsn: "postgres://zhouzirui@localhost:5432/gateway_dev?sslmode=disable"
+  dsn: "postgres://gateway:gateway@127.0.0.1:5432/gateway_dev?sslmode=disable"
   max_conns: 20
   min_conns: 2
 
