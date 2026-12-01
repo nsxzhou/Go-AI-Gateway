@@ -46,3 +46,40 @@
   3. 再 `close(drainCh)`：**只有** SSE 流式 Handler 在其读取循环的 `select` 中监听 `<-drainCh`，感知后立刻向下游吐出收尾/终止帧并结算 `Commit` 退出；
   4. 普通短请求不受 `drainCh` 打断，随 `srv.Shutdown(graceCtx)` 在宽限期内自然执行完成；
   5. 同时启动端口错误接收通道容量必须为 `1`（`errCh := make(chan error, 1)`），防止监听失败或正常 `http.ErrServerClosed` 造成协程永久阻塞。
+
+---
+
+## 5. 第 2 阶段实踩陷阱：`httpClient.Do` 绝不能用随函数返回的 `WithTimeout` + `defer cancel()`
+
+- **致命坑点**：在流式请求发起 `s.httpClient.Do` 前，如果写出：
+  ```go
+  doCtx, cancel := context.WithTimeout(reqCtx, firstByteTimeout)
+  defer cancel()
+  resp, err := s.httpClient.Do(req.Clone(doCtx))
+  ```
+  Go 标准库 `net/http` 会把 `doCtx` 的生命周期**绑定到整个 `resp.Body` 读取过程**。一旦 `doRequestWithPreByteTimeout` 返回响应头、触发 `defer cancel()`，`resp.Body` 会立刻被取消并报错 `context canceled`。
+- **正确做法**（见 `backend/internal/relay/service.go`）：
+  - 使用贯穿整条流式读写的 `streamCtx, cancelStream := context.WithCancel(reqCtx)`（直到 `streamUpstreamSSE` 结束才 `defer cancelStream()`）；
+  - 仅用 `time.AfterFunc(firstByteTimeout, ...)` 配合 `headersDone atomic.Bool` 的 `CompareAndSwap(false, true)` 来限定响应头等待超时——响应头一旦到达并完成原子置位，`AfterFunc` 即使并发触发也绝不会误杀后续 `resp.Body`。
+
+---
+
+## 6. 延迟 SSE 写头、双模路由超时分流与 `drainCh` 首字节前后帧语义
+
+- **延迟写 200 头与 `15s` 心跳起点（见 `ADR-0006`）**：上游返回 `HTTP 200` 后，网关**先等待第一条有效上游 SSE 事件**（自动忽略 `:` 注释心跳行与空行），在 `firstByteReady` 之后才写 `200 OK`、清除写截止时间、首次 `Flush()` 并启动 `15s` `: ping\n\n` 心跳。这样既确保能测出真实 TTFT，也为第 4 阶段首字节前故障转移保留完整窗口。
+- **双模接口不能在 Gin 路由层统一挂 `NonStreamTimeoutMiddleware`**：`POST /v1/chat/completions` 与 `POST /v1/responses` 同时承接 `stream: false` 与 `stream: true`。因此仅对纯非流式路由（如 `GET /v1/models` 与后续 `/admin/v1/*`）在路由组挂 `NonStreamTimeoutMiddleware`；推理端点必须在解析请求体 `stream` 字段后再分流——非流式分支施加 `NonStreamTimeout`，流式分支走 `SetWriteDeadline(time.Time{})` + `FirstByteTimeout` / `UpstreamIdleTimeout`。
+- **`drainCh` 触发时的明确报错语义**：
+  - 尚未写出首字节时收到 `<-drainCh`：直接中止上游并返回 HTTP `503`（`code: "server_draining"`）；
+  - 已写出首字节后收到 `<-drainCh`：立即向下游输出带内 `server_draining` 错误帧并 `Flush()`（Chat Completions 发送错误 JSON + `data: [DONE]`；Responses 发送 `event: error` + `event: response.failed`），**绝不伪造 `finish_reason: "stop"`** 误导客户端以为生成完整。
+
+---
+
+## 7. 阻塞式 SSE 读协程与 `sync.Pool` 归还先后铁律
+
+- Go 的 `bufio.Reader.ReadString('\n')` 是同步阻塞调用，无法直接与 `<-drainCh`、`<-idleTimer.C`、`<-hbTicker.C` 放进同一个 `select`。
+- `backend/internal/relay/sse.go` 采用单读协程 + 缓冲为 1 的结果通道，退出时严格执行四步顺序：
+  1. `cancelUpstream()`；
+  2. `_ = upstreamResp.Body.Close()`（强制唤醒阻塞中的 `ReadString`）；
+  3. `<-readerDone`（等待读协程彻底退出）；
+  4. **最后**才调用 `releaseBufioReader(br)` 归还 `sync.Pool`（并将超过 `64 KiB` 的 `bytes.Buffer` 直接丢弃以防大内存常驻）。
+- 若未等待 `<-readerDone` 就提前把 `br` 归还池中，高并发下 `go test -race` 会立即报竞态，甚至造成跨租户缓冲区污染。
