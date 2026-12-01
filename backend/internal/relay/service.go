@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,19 +24,36 @@ import (
 // DrainChanFunc extracts the read-only graceful drain signal channel from a request context.
 type DrainChanFunc func(ctx context.Context) <-chan struct{}
 
-// Service orchestrates OpenAI dual-protocol validation, adaptation, and upstream forwarding.
+// Service orchestrates OpenAI dual-protocol validation, weighted failover, circuit breaking, and upstream forwarding.
 type Service struct {
 	resolver   RouteResolver
 	admission  AdmissionController
 	ledger     LedgerRecorder
 	httpClient *http.Client
+	circuits   *CircuitRegistry
 	relayCfg   config.RelayConfig
 	serverCfg  config.ServerConfig
 	admCfg     config.AdmissionConfig
 	drainFn    DrainChanFunc
+	rngInt64   func(n int64) int64
+	rngFloat   func() float64
 }
 
-// NewService constructs a relay Service with safe HTTP transport defaults and no-op fallbacks.
+type preparedCandidate struct {
+	target                UpstreamTarget
+	payload               []byte
+	translatedToResponses bool
+}
+
+type attemptResult struct {
+	handled   bool
+	retryable bool
+	gwErr     *GatewayError
+	rawErr    error
+	outcome   CircuitOutcome
+}
+
+// NewService constructs a relay Service with safe HTTP transport defaults, circuit breakers, and no-op fallbacks.
 func NewService(
 	resolver RouteResolver,
 	admission AdmissionController,
@@ -54,6 +74,21 @@ func NewService(
 	}
 	if drainFn == nil {
 		drainFn = func(context.Context) <-chan struct{} { return nil }
+	}
+	if relayCfg.FirstByteTimeout <= 0 {
+		relayCfg.FirstByteTimeout = 30 * time.Second
+	}
+	if relayCfg.UpstreamIdleTimeout <= 0 {
+		relayCfg.UpstreamIdleTimeout = 60 * time.Second
+	}
+	if relayCfg.HeartbeatInterval <= 0 {
+		relayCfg.HeartbeatInterval = 15 * time.Second
+	}
+	if relayCfg.MaxAttempts < 1 {
+		relayCfg.MaxAttempts = 3
+	}
+	if relayCfg.RetryMaxBackoff < relayCfg.RetryBaseBackoff {
+		relayCfg.RetryMaxBackoff = relayCfg.RetryBaseBackoff
 	}
 
 	dialTimeout := relayCfg.DialTimeout
@@ -77,11 +112,29 @@ func NewService(
 		ledger:    ledger,
 		// Do not set http.Client.Timeout globally; long SSE streams are bounded by first-byte and idle timeouts.
 		httpClient: &http.Client{Transport: transport},
+		circuits:   NewCircuitRegistry(relayCfg.CircuitBreaker),
 		relayCfg:   relayCfg,
 		serverCfg:  serverCfg,
 		admCfg:     admCfg,
 		drainFn:    drainFn,
+		rngInt64:   rand.Int64N,
+		rngFloat:   rand.Float64,
 	}, nil
+}
+
+// CircuitSnapshots returns a copy of all tracked per-Channel circuit breaker states.
+func (s *Service) CircuitSnapshots() map[uuid.UUID]ChannelCircuitSnapshot {
+	return s.circuits.Snapshots()
+}
+
+// ChannelCircuit returns the live circuit breaker state for a single Channel.
+func (s *Service) ChannelCircuit(channelID uuid.UUID) ChannelCircuitSnapshot {
+	return s.circuits.Snapshot(channelID)
+}
+
+// ResetCircuit restores channelID's circuit breaker back to Closed immediately.
+func (s *Service) ResetCircuit(channelID uuid.UUID) {
+	s.circuits.Reset(channelID)
 }
 
 // HandleModels serves GET /v1/models filtered by the caller's Virtual Key whitelist.
@@ -157,18 +210,18 @@ func (s *Service) HandleInference(
 		return meta
 	}
 
-	// Step 2/3 use the top candidate target; Step 4 plugs priority/weight retries & circuit breaker here.
-	target := targets[0]
-	meta.ChannelID = target.ChannelID
-	meta.UpstreamModel = target.UpstreamModel
-	if target.ChannelID != uuid.Nil {
-		id := target.ChannelID
-		resolvedChannelID = &id
+	// Order by priority tier + weighted without-replacement, then filter out payload-incompatible targets
+	// (e.g. chat_completions_only channels when /v1/responses carries hosted tools) before Reserve.
+	orderedTargets := orderWeightedCandidates(targets, s.rngInt64)
+	candidates, compatErr := prepareCompatibleCandidates(parsed, orderedTargets)
+	if len(candidates) == 0 {
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, compatErr)
+		return meta
 	}
 
-	payload, translatedToResponses, err := parsed.BuildUpstreamPayload(target)
-	if err != nil {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, err)
+	if !s.hasAvailableCandidate(candidates) {
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
+			NewGatewayError(http.StatusServiceUnavailable, ErrTypeServer, ErrCodeServiceUnavail, "no healthy channel available for model "+parsed.Model))
 		return meta
 	}
 
@@ -205,105 +258,330 @@ func (s *Service) HandleInference(
 		defer cancelTimeout()
 	}
 
-	upstreamURL := buildUpstreamURL(target.BaseURL, endpoint, translatedToResponses)
-	upstreamReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, upstreamURL, bytes.NewReader(payload))
+	preByteDeadline := started.Add(s.relayCfg.FirstByteTimeout)
+	drainCh := s.drainFn(r.Context())
+	maxAttempts := max(1, s.relayCfg.MaxAttempts)
+
+	var lastErr error
+	attempts := 0
+
+	for _, cand := range candidates {
+		if attempts >= maxAttempts {
+			break
+		}
+		if !s.circuits.CanAcquire(cand.target.ChannelID) {
+			continue
+		}
+
+		if attempts > 0 {
+			backoff := jitteredBackoff(attempts, s.relayCfg.RetryBaseBackoff, s.relayCfg.RetryMaxBackoff, s.rngFloat)
+			if remaining := remainingAttemptBudget(parsed.Stream, reqCtx, preByteDeadline); remaining <= 0 {
+				if lastErr == nil {
+					lastErr = NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream request timed out")
+				}
+				break
+			} else if backoff > remaining {
+				backoff = remaining
+			}
+			if waitErr := sleepWithContextAndDrain(reqCtx, drainCh, backoff); waitErr != nil {
+				commitTokens(0)
+				s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, waitErr)
+				return meta
+			}
+		}
+
+		if remaining := remainingAttemptBudget(parsed.Stream, reqCtx, preByteDeadline); remaining <= 0 {
+			if lastErr == nil {
+				lastErr = NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream request timed out")
+			}
+			break
+		}
+
+		permit, ok := s.circuits.Acquire(cand.target.ChannelID)
+		if !ok {
+			continue
+		}
+
+		attempts++
+		meta.ChannelID = cand.target.ChannelID
+		meta.UpstreamModel = cand.target.UpstreamModel
+		if cand.target.ChannelID != uuid.Nil {
+			id := cand.target.ChannelID
+			resolvedChannelID = &id
+		} else {
+			resolvedChannelID = nil
+		}
+
+		var res attemptResult
+		if !parsed.Stream {
+			res = s.executeNonStreamAttempt(w, r, reqCtx, requestID, endpoint, started, model, cand, parsed, commitTokens, &meta)
+		} else {
+			res = s.executeStreamAttempt(w, r, reqCtx, requestID, endpoint, started, preByteDeadline, drainCh, model, cand, parsed, commitTokens, &meta)
+		}
+		permit.Finish(res.outcome)
+
+		if res.handled {
+			return meta
+		}
+		if res.rawErr != nil {
+			commitTokens(0)
+			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, res.rawErr)
+			return meta
+		}
+		lastErr = res.gwErr
+		if !res.retryable {
+			commitTokens(0)
+			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, lastErr)
+			return meta
+		}
+		if remainingAttemptBudget(parsed.Stream, reqCtx, preByteDeadline) <= 0 {
+			break
+		}
+	}
+
+	commitTokens(0)
+	if lastErr == nil {
+		lastErr = NewGatewayError(http.StatusServiceUnavailable, ErrTypeServer, ErrCodeServiceUnavail, "no healthy channel available for model "+parsed.Model)
+	}
+	s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, lastErr)
+	return meta
+}
+
+func prepareCompatibleCandidates(parsed *ParsedInboundRequest, targets []UpstreamTarget) ([]preparedCandidate, error) {
+	candidates := make([]preparedCandidate, 0, len(targets))
+	var firstErr error
+	for _, target := range targets {
+		payload, translated, err := parsed.BuildUpstreamPayload(target)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		candidates = append(candidates, preparedCandidate{
+			target:                target,
+			payload:               payload,
+			translatedToResponses: translated,
+		})
+	}
+	if len(candidates) == 0 && firstErr == nil {
+		firstErr = NewGatewayError(http.StatusServiceUnavailable, ErrTypeServer, ErrCodeServiceUnavail, "no compatible channel available")
+	}
+	return candidates, firstErr
+}
+
+func (s *Service) hasAvailableCandidate(candidates []preparedCandidate) bool {
+	for _, c := range candidates {
+		if s.circuits.CanAcquire(c.target.ChannelID) {
+			return true
+		}
+	}
+	return false
+}
+
+func remainingAttemptBudget(stream bool, reqCtx context.Context, preByteDeadline time.Time) time.Duration {
+	if stream {
+		rem := time.Until(preByteDeadline)
+		if dl, ok := reqCtx.Deadline(); ok {
+			if d := time.Until(dl); d < rem {
+				rem = d
+			}
+		}
+		return rem
+	}
+	if dl, ok := reqCtx.Deadline(); ok {
+		return time.Until(dl)
+	}
+	return time.Hour
+}
+
+func (s *Service) buildUpstreamRequest(
+	ctx context.Context,
+	endpoint string,
+	cand preparedCandidate,
+	stream bool,
+) (*http.Request, error) {
+	upstreamURL := buildUpstreamURL(cand.target.BaseURL, endpoint, cand.translatedToResponses)
+	upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL, bytes.NewReader(cand.payload))
 	if err != nil {
-		commitTokens(0)
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
-			NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed to construct upstream request"))
-		return meta
+		return nil, NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed to construct upstream request")
 	}
 	upstreamReq.Header.Set("Content-Type", "application/json")
-	upstreamReq.Header.Set("Authorization", "Bearer "+target.APIKey)
-	if parsed.Stream {
+	upstreamReq.Header.Set("Authorization", "Bearer "+cand.target.APIKey)
+	if stream {
 		upstreamReq.Header.Set("Accept", "text/event-stream")
 	}
+	return upstreamReq, nil
+}
 
-	drainCh := s.drainFn(r.Context())
-	if !parsed.Stream {
-		resp, err := s.httpClient.Do(upstreamReq)
-		if err != nil {
-			commitTokens(0)
-			gwErr := NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "upstream request failed")
-			if errors.Is(err, context.DeadlineExceeded) {
-				gwErr = NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream request timed out")
-			}
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, gwErr)
-			return meta
-		}
-		defer resp.Body.Close()
-
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		if readErr != nil {
-			commitTokens(0)
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
-				NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed reading upstream response"))
-			return meta
-		}
-		if resp.StatusCode != http.StatusOK {
-			commitTokens(0)
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, fmtUpstreamBadStatus(resp.StatusCode, respBody))
-			return meta
-		}
-
-		outBody, usage, convErr := s.prepareNonStreamResponse(endpoint, translatedToResponses, parsed.Model, parsed.RawBody, respBody)
-		if convErr != nil {
-			commitTokens(0)
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
-				NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "invalid upstream JSON response"))
-			return meta
-		}
-
-		commitTokens(usage.TotalTokens)
-		meta.InputTokens = usage.InputTokens
-		meta.OutputTokens = usage.OutputTokens
-		meta.TotalTokens = usage.TotalTokens
-		meta.UsageEstimated = usage.Estimated
-		meta.DurationMs = max(0, int32(time.Since(started).Milliseconds()))
-
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(outBody)
-
-		s.recordLedger(r.Context(), requestID, endpoint, model, target, http.StatusOK, meta)
-		return meta
+func (s *Service) executeNonStreamAttempt(
+	w http.ResponseWriter,
+	r *http.Request,
+	reqCtx context.Context,
+	requestID string,
+	endpoint string,
+	started time.Time,
+	model domain.Model,
+	cand preparedCandidate,
+	parsed *ParsedInboundRequest,
+	commitTokens func(int32),
+	meta *RequestMeta,
+) attemptResult {
+	upstreamReq, gwErr := s.buildUpstreamRequest(reqCtx, endpoint, cand, false)
+	if gwErr != nil {
+		return attemptResult{retryable: true, gwErr: gwErr.(*GatewayError), outcome: OutcomeFailure}
 	}
 
-	// Streaming branch: bound upstream header wait under FirstByteTimeout without canceling resp.Body on return.
+	resp, err := s.httpClient.Do(upstreamReq)
+	if err != nil {
+		if errors.Is(reqCtx.Err(), context.Canceled) {
+			return attemptResult{rawErr: context.Canceled, outcome: OutcomeNeutral}
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+			return attemptResult{
+				retryable: true,
+				gwErr:     NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream request timed out"),
+				outcome:   OutcomeFailure,
+			}
+		}
+		return attemptResult{
+			retryable: true,
+			gwErr:     NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "upstream request failed"),
+			outcome:   OutcomeFailure,
+		}
+	}
+
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return attemptResult{
+			retryable: true,
+			gwErr:     NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed reading upstream response"),
+			outcome:   OutcomeFailure,
+		}
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return classifyUpstreamStatusFailure(resp.StatusCode, respBody, resp.Header.Get("Retry-After"))
+	}
+
+	outBody, usage, convErr := s.prepareNonStreamResponse(endpoint, cand.translatedToResponses, parsed.Model, parsed.RawBody, respBody)
+	if convErr != nil {
+		return attemptResult{
+			retryable: true,
+			gwErr:     NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "invalid upstream JSON response"),
+			outcome:   OutcomeFailure,
+		}
+	}
+
+	commitTokens(usage.TotalTokens)
+	meta.InputTokens = usage.InputTokens
+	meta.OutputTokens = usage.OutputTokens
+	meta.TotalTokens = usage.TotalTokens
+	meta.UsageEstimated = usage.Estimated
+	meta.DurationMs = max(0, int32(time.Since(started).Milliseconds()))
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(outBody)
+
+	s.recordLedger(r.Context(), requestID, endpoint, model, cand.target, http.StatusOK, *meta)
+	return attemptResult{handled: true, outcome: OutcomeSuccess}
+}
+
+func (s *Service) executeStreamAttempt(
+	w http.ResponseWriter,
+	r *http.Request,
+	reqCtx context.Context,
+	requestID string,
+	endpoint string,
+	started time.Time,
+	preByteDeadline time.Time,
+	drainCh <-chan struct{},
+	model domain.Model,
+	cand preparedCandidate,
+	parsed *ParsedInboundRequest,
+	commitTokens func(int32),
+	meta *RequestMeta,
+) attemptResult {
+	remainingPreByte := time.Until(preByteDeadline)
+	if remainingPreByte <= 0 {
+		return attemptResult{
+			retryable: false,
+			gwErr:     NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream timed out before first SSE event"),
+			outcome:   OutcomeNeutral,
+		}
+	}
+
+	upstreamReq, gwErr := s.buildUpstreamRequest(reqCtx, endpoint, cand, true)
+	if gwErr != nil {
+		return attemptResult{retryable: true, gwErr: gwErr.(*GatewayError), outcome: OutcomeFailure}
+	}
+
 	streamCtx, cancelStream := context.WithCancel(reqCtx)
 	defer cancelStream()
 
-	resp, err := s.doRequestWithPreByteTimeout(reqCtx, streamCtx, cancelStream, upstreamReq, drainCh)
+	resp, err := s.doRequestWithPreByteTimeout(reqCtx, streamCtx, cancelStream, upstreamReq, remainingPreByte, drainCh)
 	if err != nil {
-		commitTokens(0)
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, err)
-		return meta
+		var typedErr *GatewayError
+		if errors.As(err, &typedErr) {
+			if typedErr.Code == ErrCodeServerDraining {
+				return attemptResult{retryable: false, gwErr: typedErr, outcome: OutcomeNeutral}
+			}
+			return attemptResult{retryable: true, gwErr: typedErr, outcome: OutcomeFailure}
+		}
+		return attemptResult{rawErr: err, outcome: OutcomeNeutral}
 	}
+
 	if resp.StatusCode != http.StatusOK {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
-		commitTokens(0)
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, fmtUpstreamBadStatus(resp.StatusCode, errBody))
-		return meta
+		return classifyUpstreamStatusFailure(resp.StatusCode, errBody, resp.Header.Get("Retry-After"))
+	}
+
+	remainingSSE := time.Until(preByteDeadline)
+	if remainingSSE <= 0 {
+		_ = resp.Body.Close()
+		return attemptResult{
+			retryable: false,
+			gwErr:     NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream timed out before first SSE event"),
+			outcome:   OutcomeNeutral,
+		}
 	}
 
 	outcome, preByteErr := streamUpstreamSSE(streamCtx, w, resp, sseConfig{
 		Endpoint:              endpoint,
-		TranslatedToResponses: translatedToResponses,
+		TranslatedToResponses: cand.translatedToResponses,
 		LogicalModel:          parsed.Model,
 		RawRequestBody:        parsed.RawBody,
-		FirstByteTimeout:      s.relayCfg.FirstByteTimeout,
+		FirstByteTimeout:      remainingSSE,
 		IdleTimeout:           s.relayCfg.UpstreamIdleTimeout,
 		HeartbeatInterval:     s.relayCfg.HeartbeatInterval,
 		DrainCh:               drainCh,
 		StartedAt:             started,
 	})
 	if preByteErr != nil {
-		commitTokens(0)
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, preByteErr)
-		return meta
+		if outcome.ErrorCode == ErrCodeServerDraining {
+			var drainErr *GatewayError
+			if errors.As(preByteErr, &drainErr) {
+				return attemptResult{retryable: false, gwErr: drainErr, outcome: OutcomeNeutral}
+			}
+		}
+		if errors.Is(preByteErr, context.Canceled) {
+			return attemptResult{rawErr: preByteErr, outcome: OutcomeNeutral}
+		}
+		var gwPreErr *GatewayError
+		if errors.As(preByteErr, &gwPreErr) {
+			return attemptResult{retryable: true, gwErr: gwPreErr, outcome: OutcomeFailure}
+		}
+		return attemptResult{
+			retryable: true,
+			gwErr:     NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "upstream stream failed before first event"),
+			outcome:   OutcomeFailure,
+		}
 	}
 
+	// First byte already written to client: never retry; settle ledger & update circuit breaker.
 	commitTokens(outcome.Usage.TotalTokens)
 	meta.TTFTMs = outcome.TTFTMs
 	meta.DurationMs = max(0, int32(time.Since(started).Milliseconds()))
@@ -313,8 +591,43 @@ func (s *Service) HandleInference(
 	meta.UsageEstimated = outcome.Usage.Estimated
 	meta.ErrorCode = outcome.ErrorCode
 
-	s.recordLedger(r.Context(), requestID, endpoint, model, target, outcome.HTTPStatus, meta)
-	return meta
+	s.recordLedger(r.Context(), requestID, endpoint, model, cand.target, outcome.HTTPStatus, *meta)
+
+	cbOutcome := OutcomeSuccess
+	if outcome.UpstreamFailure {
+		cbOutcome = OutcomeFailure
+	} else if outcome.ErrorCode == "client_canceled" || outcome.ErrorCode == ErrCodeServerDraining || outcome.ErrorCode == "client_write_error" {
+		cbOutcome = OutcomeNeutral
+	}
+	return attemptResult{handled: true, outcome: cbOutcome}
+}
+
+func classifyUpstreamStatusFailure(status int, body []byte, retryAfterHeader string) attemptResult {
+	if IsUpstreamAuthStatus(status) {
+		return attemptResult{
+			retryable: false,
+			gwErr:     NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, fmt.Sprintf("upstream channel authentication failed with status %d", status)),
+			outcome:   OutcomeNeutral,
+		}
+	}
+	gwErr := fmtUpstreamBadStatus(status, body)
+	if IsRetryableUpstreamStatus(status) {
+		if status == http.StatusTooManyRequests {
+			if sec, err := strconv.Atoi(strings.TrimSpace(retryAfterHeader)); err == nil && sec > 0 {
+				gwErr.RetryAfterSec = sec
+			}
+		}
+		return attemptResult{
+			retryable: true,
+			gwErr:     gwErr,
+			outcome:   OutcomeFailure,
+		}
+	}
+	return attemptResult{
+		retryable: false,
+		gwErr:     gwErr,
+		outcome:   OutcomeNeutral,
+	}
 }
 
 func (s *Service) doRequestWithPreByteTimeout(
@@ -322,11 +635,12 @@ func (s *Service) doRequestWithPreByteTimeout(
 	streamCtx context.Context,
 	cancelStream context.CancelFunc,
 	upstreamReq *http.Request,
+	firstByteBudget time.Duration,
 	drainCh <-chan struct{},
 ) (*http.Response, error) {
 	var headersDone atomic.Bool
 	var timedOut atomic.Bool
-	headerTimer := time.AfterFunc(s.relayCfg.FirstByteTimeout, func() {
+	headerTimer := time.AfterFunc(firstByteBudget, func() {
 		if headersDone.CompareAndSwap(false, true) {
 			timedOut.Store(true)
 			cancelStream()
@@ -481,13 +795,17 @@ func (s *Service) recordLedger(
 	meta RequestMeta,
 ) {
 	modelID := model.ID
-	channelID := target.ChannelID
+	var channelPtr *uuid.UUID
+	if target.ChannelID != uuid.Nil {
+		id := target.ChannelID
+		channelPtr = &id
+	}
 	s.ledger.Record(ctx, domain.LedgerEntry{
 		RequestID:      requestID,
 		TenantID:       meta.TenantID,
 		VirtualKeyID:   meta.VirtualKeyID,
 		ModelID:        &modelID,
-		ChannelID:      &channelID,
+		ChannelID:      channelPtr,
 		Endpoint:       endpoint,
 		UpstreamModel:  target.UpstreamModel,
 		Stream:         meta.Stream,

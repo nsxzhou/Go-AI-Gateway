@@ -122,3 +122,8 @@ func IsRetryableUpstreamStatus(status int) bool {
 	}
 	return status >= 500 && status <= 599
 }
+
+// IsUpstreamAuthStatus reports whether the upstream rejected the Channel credential or permission.
+func IsUpstreamAuthStatus(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
+}

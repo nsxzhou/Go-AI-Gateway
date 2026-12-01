@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -597,10 +598,350 @@ func TestRelay429RetryAfterAndPreFirstByteCancelLedger(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 ledger entries, got %d", len(entries))
 	}
-	if entries[0].ModelID == nil || *entries[0].ModelID != modelID || entries[0].ChannelID == nil || *entries[0].ChannelID != channelID {
-		t.Fatalf("429 ledger entry missing resolved model/channel IDs: %+v", entries[0])
+	if entries[0].ModelID == nil || *entries[0].ModelID != modelID || entries[0].ChannelID != nil {
+		t.Fatalf("429 admission rejection should record resolved modelID and nil channelID: %+v", entries[0])
 	}
 	if entries[1].HTTPStatus != 499 || entries[1].ErrorCode != "client_canceled" || entries[1].TotalTokens != 0 {
 		t.Fatalf("expected 499 client_canceled ledger entry, got %+v", entries[1])
 	}
 }
+
+func TestWeightedCandidateSelectionWithoutReplacement(t *testing.T) {
+	chA := uuid.New()
+	chB := uuid.New()
+	chFallback := uuid.New()
+
+	targets := []UpstreamTarget{
+		{Route: domain.Route{ID: uuid.New(), ChannelID: chA, Priority: 0, Weight: 80}, ChannelID: chA},
+		{Route: domain.Route{ID: uuid.New(), ChannelID: chB, Priority: 0, Weight: 20}, ChannelID: chB},
+		{Route: domain.Route{ID: uuid.New(), ChannelID: chFallback, Priority: 1, Weight: 100}, ChannelID: chFallback},
+	}
+
+	firstCounts := map[uuid.UUID]int{}
+	for i := 0; i < 1000; i++ {
+		ordered := orderWeightedCandidates(targets, nil)
+		if len(ordered) != 3 {
+			t.Fatalf("expected 3 unique targets, got %d", len(ordered))
+		}
+		if ordered[2].ChannelID != chFallback {
+			t.Fatalf("priority 1 fallback must always trail priority 0 tier, got %v", ordered[2].ChannelID)
+		}
+		if ordered[0].ChannelID == ordered[1].ChannelID {
+			t.Fatal("duplicate channel in without-replacement selection")
+		}
+		firstCounts[ordered[0].ChannelID]++
+	}
+	if firstCounts[chA] < 650 || firstCounts[chB] < 100 {
+		t.Fatalf("unexpected weighted distribution (80/20 over 1000 runs): %+v", firstCounts)
+	}
+}
+
+func TestPreFirstByteFailoverAndSingleLedgerAndLease(t *testing.T) {
+	var primaryHits, secondaryHits atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":{"message":"boom","type":"server_error"}}`)
+	}))
+	defer primary.Close()
+
+	secondary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondaryHits.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"recovered\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[],\"usage\":{\"prompt_tokens\":6,\"completion_tokens\":4,\"total_tokens\":10}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		flusher.Flush()
+	}))
+	defer secondary.Close()
+
+	modelID := uuid.New()
+	ch1 := uuid.New()
+	ch2 := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {
+				{
+					Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: ch1, Priority: 0, Weight: 100, Enabled: true},
+					ChannelID:     ch1,
+					BaseURL:       primary.URL,
+					ProtocolMode:  domain.ProtocolDual,
+					UpstreamModel: "gpt-4o-p1",
+					APIKey:        "sk-1",
+				},
+				{
+					Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: ch2, Priority: 1, Weight: 100, Enabled: true},
+					ChannelID:     ch2,
+					BaseURL:       secondary.URL,
+					ProtocolMode:  domain.ProtocolDual,
+					UpstreamModel: "gpt-4o-p2",
+					APIKey:        "sk-2",
+				},
+			},
+		},
+	}
+
+	var reserveCount atomic.Int32
+	adm := &stubAdmission{
+		reserveFn: func(context.Context, ReserveRequest) (Lease, error) {
+			reserveCount.Add(1)
+			return Lease{LeaseID: "lease-failover", ReservedTokens: 500, Mode: "redis_lua"}, nil
+		},
+	}
+	ledger := &recordingLedger{}
+	relayCfg := config.Default().Relay
+	relayCfg.RetryBaseBackoff = 5 * time.Millisecond
+	relayCfg.RetryMaxBackoff = 10 * time.Millisecond
+
+	svc, err := NewService(resolver, adm, ledger, relayCfg, config.Default().Server, config.Default().Admission, nil)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+
+	tenant, vk := testIdent()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions,
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	meta := svc.HandleInference(rec, req, domain.EndpointChatCompletions, "req-failover", tenant, vk)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "recovered") {
+		t.Fatalf("expected failover stream 200 recovered, code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if primaryHits.Load() != 1 || secondaryHits.Load() != 1 {
+		t.Fatalf("expected 1 primary hit and 1 secondary hit, got %d/%d", primaryHits.Load(), secondaryHits.Load())
+	}
+	if reserveCount.Load() != 1 || len(adm.commits) != 1 || adm.commits[0].ActualTotalTokens != 10 {
+		t.Fatalf("expected 1 reserve & 1 commit(10), reserves=%d commits=%+v", reserveCount.Load(), adm.commits)
+	}
+	entries := ledger.Entries()
+	if len(entries) != 1 || entries[0].ChannelID == nil || *entries[0].ChannelID != ch2 || entries[0].UpstreamModel != "gpt-4o-p2" || meta.TotalTokens != 10 {
+		t.Fatalf("expected single ledger entry for winning secondary channel, got %+v meta=%+v", entries, meta)
+	}
+}
+
+func TestDeterministicErrorsAndUpstreamAuthMappedTo502(t *testing.T) {
+	var upstreamStatus atomic.Int32
+	var secondaryHits atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st := int(upstreamStatus.Load())
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(st)
+		_, _ = io.WriteString(w, `{"error":{"message":"upstream secret sk-leak-check failed","type":"invalid_request_error"}}`)
+	}))
+	defer primary.Close()
+
+	secondary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondaryHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer secondary.Close()
+
+	modelID := uuid.New()
+	ch1 := uuid.New()
+	ch2 := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {
+				{Route: domain.Route{ID: uuid.New(), ChannelID: ch1, Priority: 0, Weight: 100}, ChannelID: ch1, BaseURL: primary.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-1"},
+				{Route: domain.Route{ID: uuid.New(), ChannelID: ch2, Priority: 1, Weight: 100}, ChannelID: ch2, BaseURL: secondary.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-2"},
+			},
+		},
+	}
+
+	relayCfg := config.Default().Relay
+	relayCfg.CircuitBreaker.ConsecutiveFailures = 2
+	svc, _ := NewService(resolver, nil, nil, relayCfg, config.Default().Server, config.Default().Admission, nil)
+	tenant, vk := testIdent()
+
+	// 1. Upstream 400 passes through verbatim with zero retry and zero circuit failure.
+	upstreamStatus.Store(http.StatusBadRequest)
+	rec400 := httptest.NewRecorder()
+	req400 := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+	svc.HandleInference(rec400, req400, domain.EndpointChatCompletions, "req-400", tenant, vk)
+	if rec400.Code != http.StatusBadRequest || secondaryHits.Load() != 0 {
+		t.Fatalf("expected 400 passthrough without retry, code=%d secHits=%d", rec400.Code, secondaryHits.Load())
+	}
+
+	// 2. Upstream 401/403 must NOT retry, must map to 502 (never leak raw body/401), and must NOT trip circuit.
+	for _, st := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		upstreamStatus.Store(int32(st))
+		recAuth := httptest.NewRecorder()
+		reqAuth := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+		svc.HandleInference(recAuth, reqAuth, domain.EndpointChatCompletions, "req-auth", tenant, vk)
+		if recAuth.Code != http.StatusBadGateway || secondaryHits.Load() != 0 {
+			t.Fatalf("upstream %d expected mapped 502 without retry, code=%d secHits=%d", st, recAuth.Code, secondaryHits.Load())
+		}
+		if strings.Contains(recAuth.Body.String(), "sk-leak-check") {
+			t.Fatalf("upstream auth error leaked upstream body: %s", recAuth.Body.String())
+		}
+	}
+	if snap := svc.ChannelCircuit(ch1); snap.State != CircuitClosed || snap.ConsecutiveFailures != 0 {
+		t.Fatalf("deterministic 4xx/401/403 must not increment circuit failures, got %+v", snap)
+	}
+}
+
+func TestHostedToolsSkipChatOnlyChannelAndCircuitAllOpenReturns503WithoutReserve(t *testing.T) {
+	dualSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","output":[],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}`)
+	}))
+	defer dualSrv.Close()
+
+	chatOnlySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("chat_completions_only channel must not be called for hosted web_search tool")
+	}))
+	defer chatOnlySrv.Close()
+
+	modelID := uuid.New()
+	chChat := uuid.New()
+	chDual := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {
+				{Route: domain.Route{ID: uuid.New(), ChannelID: chChat, Priority: 0, Weight: 100}, ChannelID: chChat, BaseURL: chatOnlySrv.URL, ProtocolMode: domain.ProtocolChatCompletionsOnly, UpstreamModel: "gpt-4o", APIKey: "sk-1"},
+				{Route: domain.Route{ID: uuid.New(), ChannelID: chDual, Priority: 1, Weight: 100}, ChannelID: chDual, BaseURL: dualSrv.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-2"},
+			},
+		},
+	}
+
+	var reserveCalls atomic.Int32
+	adm := &stubAdmission{
+		reserveFn: func(context.Context, ReserveRequest) (Lease, error) {
+			reserveCalls.Add(1)
+			return Lease{LeaseID: "l1", ReservedTokens: 100, Mode: "redis_lua"}, nil
+		},
+	}
+	svc, _ := NewService(resolver, adm, nil, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	tenant, vk := testIdent()
+
+	// Hosted tool request skips Priority 0 chat_completions_only and lands on Priority 1 dual.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointResponses,
+		strings.NewReader(`{"model":"gpt-4o","input":"search news","tools":[{"type":"web_search"}]}`))
+	svc.HandleInference(rec, req, domain.EndpointResponses, "req-tool", tenant, vk)
+	if rec.Code != http.StatusOK || reserveCalls.Load() != 1 {
+		t.Fatalf("expected 200 on dual channel with 1 reserve, code=%d reserves=%d body=%s", rec.Code, reserveCalls.Load(), rec.Body.String())
+	}
+
+	// Trip chDual open directly -> now hosted tool request has no healthy compatible target -> 503 WITHOUT calling Reserve!
+	for i := 0; i < 5; i++ {
+		p, ok := svc.circuits.Acquire(chDual)
+		if ok {
+			p.Finish(OutcomeFailure)
+		}
+	}
+	rec503 := httptest.NewRecorder()
+	req503 := httptest.NewRequest(http.MethodPost, domain.EndpointResponses,
+		strings.NewReader(`{"model":"gpt-4o","input":"search news","tools":[{"type":"web_search"}]}`))
+	svc.HandleInference(rec503, req503, domain.EndpointResponses, "req-503", tenant, vk)
+	if rec503.Code != http.StatusServiceUnavailable || reserveCalls.Load() != 1 {
+		t.Fatalf("expected 503 without extra reserve when all compatible channels Open, code=%d reserves=%d", rec503.Code, reserveCalls.Load())
+	}
+}
+
+func TestPostFirstByteUpstreamDropNoFailoverAndTripsCircuit(t *testing.T) {
+	var secHits atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n")
+		flusher.Flush()
+		// Abruptly end without [DONE]
+	}))
+	defer primary.Close()
+
+	secondary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secHits.Add(1)
+	}))
+	defer secondary.Close()
+
+	modelID := uuid.New()
+	ch1 := uuid.New()
+	ch2 := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {
+				{Route: domain.Route{ID: uuid.New(), ChannelID: ch1, Priority: 0, Weight: 100}, ChannelID: ch1, BaseURL: primary.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-1"},
+				{Route: domain.Route{ID: uuid.New(), ChannelID: ch2, Priority: 1, Weight: 100}, ChannelID: ch2, BaseURL: secondary.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-2"},
+			},
+		},
+	}
+
+	relayCfg := config.Default().Relay
+	relayCfg.CircuitBreaker.ConsecutiveFailures = 1 // trip on single mid-stream failure
+	svc, _ := NewService(resolver, nil, nil, relayCfg, config.Default().Server, config.Default().Admission, nil)
+	tenant, vk := testIdent()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions,
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	meta := svc.HandleInference(rec, req, domain.EndpointChatCompletions, "req-drop", tenant, vk)
+
+	if secHits.Load() != 0 {
+		t.Fatalf("post-first-byte failure must NEVER failover to secondary, got %d hits", secHits.Load())
+	}
+	if !strings.Contains(rec.Body.String(), "upstream SSE stream interrupted") || meta.ErrorCode != ErrCodeUpstreamError {
+		t.Fatalf("expected in-band upstream_error frame, meta=%+v body=%s", meta, rec.Body.String())
+	}
+	if snap := svc.ChannelCircuit(ch1); snap.State != CircuitOpen {
+		t.Fatalf("expected post-first-byte upstream drop to trip circuit Open, got %+v", snap)
+	}
+}
+
+func TestSharedPreFirstByteTimeoutAcrossAttempts(t *testing.T) {
+	ch1Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(110 * time.Millisecond)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ch1Srv.Close()
+
+	ch2Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(400 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer ch2Srv.Close()
+
+	modelID := uuid.New()
+	ch1 := uuid.New()
+	ch2 := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {
+				{Route: domain.Route{ID: uuid.New(), ChannelID: ch1, Priority: 0, Weight: 100}, ChannelID: ch1, BaseURL: ch1Srv.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-1"},
+				{Route: domain.Route{ID: uuid.New(), ChannelID: ch2, Priority: 1, Weight: 100}, ChannelID: ch2, BaseURL: ch2Srv.URL, ProtocolMode: domain.ProtocolDual, UpstreamModel: "gpt-4o", APIKey: "sk-2"},
+			},
+		},
+	}
+
+	relayCfg := config.Default().Relay
+	relayCfg.FirstByteTimeout = 180 * time.Millisecond
+	relayCfg.RetryBaseBackoff = 10 * time.Millisecond
+	relayCfg.RetryMaxBackoff = 20 * time.Millisecond
+	svc, _ := NewService(resolver, nil, nil, relayCfg, config.Default().Server, config.Default().Admission, nil)
+	tenant, vk := testIdent()
+
+	start := time.Now()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions,
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	svc.HandleInference(rec, req, domain.EndpointChatCompletions, "req-shared-timeout", tenant, vk)
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("expected 504 shared pre-byte timeout, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if elapsed > 320*time.Millisecond {
+		t.Fatalf("shared FirstByteTimeout took too long (%v), expected ~180ms total instead of per-attempt reset", elapsed)
+	}
+}
+
+

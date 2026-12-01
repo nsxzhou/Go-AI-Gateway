@@ -27,10 +27,11 @@ type sseConfig struct {
 }
 
 type sseOutcome struct {
-	HTTPStatus int
-	TTFTMs     int32
-	Usage      CanonicalUsage
-	ErrorCode  string
+	HTTPStatus      int
+	TTFTMs          int32
+	Usage           CanonicalUsage
+	ErrorCode       string
+	UpstreamFailure bool
 }
 
 type sseReadResult struct {
@@ -122,7 +123,13 @@ firstByteReady:
 
 	outcome.TTFTMs = max(0, int32(time.Since(cfg.StartedAt).Milliseconds()))
 
-	done, writeErr := emitStreamEvent(w, rc, cfg, acc, translator, firstEv)
+	done, upstreamErr, writeErr := emitStreamEvent(w, rc, cfg, acc, translator, firstEv)
+	if upstreamErr != "" {
+		outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
+		outcome.ErrorCode = upstreamErr
+		outcome.UpstreamFailure = true
+		return outcome, nil
+	}
 	if writeErr != nil {
 		outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 		outcome.ErrorCode = "client_write_error"
@@ -154,6 +161,7 @@ firstByteReady:
 			emitInBandError(w, rc, cfg, translator, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream SSE stream idle timeout")
 			outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 			outcome.ErrorCode = ErrCodeUpstreamTimeout
+			outcome.UpstreamFailure = true
 			return outcome, nil
 		case <-hbTicker.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
@@ -184,10 +192,17 @@ firstByteReady:
 				emitInBandError(w, rc, cfg, translator, ErrTypeUpstream, ErrCodeUpstreamError, "upstream SSE stream interrupted")
 				outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 				outcome.ErrorCode = ErrCodeUpstreamError
+				outcome.UpstreamFailure = true
 				return outcome, nil
 			}
 
-			done, err := emitStreamEvent(w, rc, cfg, acc, translator, res.ev)
+			done, upstreamErr, err := emitStreamEvent(w, rc, cfg, acc, translator, res.ev)
+			if upstreamErr != "" {
+				outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
+				outcome.ErrorCode = upstreamErr
+				outcome.UpstreamFailure = true
+				return outcome, nil
+			}
 			if err != nil {
 				outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 				outcome.ErrorCode = "client_write_error"
@@ -208,10 +223,10 @@ func emitStreamEvent(
 	acc *streamAccumulator,
 	translator *responsesStreamTranslator,
 	ev CanonicalStreamEvent,
-) (done bool, err error) {
+) (done bool, upstreamErr string, err error) {
 	trimmedData := strings.TrimSpace(ev.Data)
 	if trimmedData == "" {
-		return false, nil
+		return false, "", nil
 	}
 
 	if cfg.TranslatedToResponses {
@@ -219,10 +234,10 @@ func emitStreamEvent(
 			finalUsage := acc.FinalizeUsage(cfg.RawRequestBody)
 			for _, outEv := range translator.Finish(finalUsage) {
 				if err := writeSSEFrame(w, outEv); err != nil {
-					return false, err
+					return false, "", err
 				}
 			}
-			return true, rc.Flush()
+			return true, "", rc.Flush()
 		}
 		acc.AppendChatChunk([]byte(trimmedData))
 		outEvents, decErr := translator.FeedChatChunk([]byte(trimmedData))
@@ -232,45 +247,45 @@ func emitStreamEvent(
 				_ = writeSSEFrame(w, errEv)
 			}
 			_ = rc.Flush()
-			return true, nil
+			return true, ErrCodeUpstreamError, nil
 		}
 		for _, outEv := range outEvents {
 			if err := writeSSEFrame(w, outEv); err != nil {
-				return false, err
+				return false, "", err
 			}
 		}
 		if len(outEvents) > 0 {
 			if err := rc.Flush(); err != nil {
-				return false, err
+				return false, "", err
 			}
 		}
-		return false, nil
+		return false, "", nil
 	}
 
 	// Same-protocol passthrough (Chat Completions or native Responses).
 	if cfg.Endpoint == domain.EndpointChatCompletions {
 		if trimmedData == "[DONE]" {
 			if err := writeSSEFrame(w, CanonicalStreamEvent{Data: "[DONE]"}); err != nil {
-				return false, err
+				return false, "", err
 			}
-			return true, rc.Flush()
+			return true, "", rc.Flush()
 		}
 		acc.AppendChatChunk([]byte(trimmedData))
 		if err := writeSSEFrame(w, ev); err != nil {
-			return false, err
+			return false, "", err
 		}
-		return false, rc.Flush()
+		return false, "", rc.Flush()
 	}
 
 	// Native Responses passthrough.
 	acc.AppendResponsesEvent([]byte(trimmedData))
 	if err := writeSSEFrame(w, ev); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if err := rc.Flush(); err != nil {
-		return false, err
+		return false, "", err
 	}
-	return ev.Event == "response.completed" || ev.Event == "response.failed" || ev.Event == "response.incomplete", nil
+	return ev.Event == "response.completed" || ev.Event == "response.failed" || ev.Event == "response.incomplete", "", nil
 }
 
 func emitInBandError(
