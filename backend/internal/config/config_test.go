@@ -114,6 +114,13 @@ security:
 	if strings.Contains(redacted.Postgres.DSN, "secret") {
 		t.Fatalf("Redacted leaked DSN password: %s", redacted.Postgres.DSN)
 	}
+
+	kvCfg := Config{
+		Postgres: PostgresConfig{DSN: "host=127.0.0.1 port=5432 user=gateway password='my secret' dbname=gw sslmode=disable"},
+	}.Redacted()
+	if strings.Contains(kvCfg.Postgres.DSN, "my secret") || !strings.Contains(kvCfg.Postgres.DSN, "password=REDACTED") {
+		t.Fatalf("Redacted did not mask KV DSN password: %s", kvCfg.Postgres.DSN)
+	}
 }
 
 func TestDecodeMasterKeyFormats(t *testing.T) {

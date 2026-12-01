@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -557,14 +558,15 @@ func maskIfSet(v string) string {
 	return "***"
 }
 
+var kvPasswordPattern = regexp.MustCompile(`(?i)\bpassword\s*=\s*(?:'[^']*'|"[^"]*"|\S+)`)
+
 func redactDSN(dsn string) string {
 	u, err := url.Parse(dsn)
-	if err != nil || u.User == nil {
-		return dsn
+	if err == nil && u.User != nil {
+		if _, hasPass := u.User.Password(); hasPass {
+			u.User = url.UserPassword(u.User.Username(), "REDACTED")
+			return u.String()
+		}
 	}
-	if _, hasPass := u.User.Password(); !hasPass {
-		return dsn
-	}
-	u.User = url.UserPassword(u.User.Username(), "REDACTED")
-	return u.String()
+	return kvPasswordPattern.ReplaceAllString(dsn, "password=REDACTED")
 }

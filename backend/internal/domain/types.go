@@ -171,7 +171,7 @@ func (p ProtocolMode) Valid() bool {
 	return p == ProtocolChatCompletionsOnly || p == ProtocolResponsesOnly || p == ProtocolDual
 }
 
-// Channel represents an upstream provider entry with encrypted credentials and protocol capability.
+// Channel represents an upstream model service entry with encrypted credentials and protocol capability.
 type Channel struct {
 	ID              uuid.UUID
 	Name            string
