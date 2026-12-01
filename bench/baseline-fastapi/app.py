@@ -91,7 +91,7 @@ else
     if swept_tokens > 0 then
         active_reserved = math.max(0, active_reserved - swept_tokens)
         if stored_cap >= 0 then
-            remaining = remaining + swept_tokens
+            remaining = math.min(stored_cap, math.max(0, remaining + swept_tokens))
         end
         quota_dirty = true
     end
@@ -255,7 +255,7 @@ if redis.call('EXISTS', quotaKey) == 1 then
     end
     local active_reserved = math.max(0, (tonumber(qv[3]) or 0) - reserved)
     if total_cap >= 0 then
-        remaining = math.max(0, remaining + delta)
+        remaining = math.min(total_cap, math.max(0, remaining + delta))
     end
     redis.call('HSET', quotaKey, 'remaining', remaining, 'total_cap', total_cap, 'active_reserved', active_reserved)
 end
@@ -414,11 +414,11 @@ class AppState:
     def authenticate_vk(self, raw_token: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
         digest = hashlib.sha256(raw_token.encode("utf-8")).digest()
         snap = self.snapshot
-        matched: dict[str, Any] | None = None
-        for key_hash, vk in snap.vkeys_by_hash.items():
-            if hmac.compare_digest(digest, key_hash):
-                matched = vk
-        if matched is None or matched["status"] != "active":
+        vk = snap.vkeys_by_hash.get(digest)
+        if vk is None or not hmac.compare_digest(digest, vk["key_hash"]):
+            return None
+        matched = vk
+        if matched["status"] != "active":
             return None
         exp = matched.get("expires_at")
         if exp is not None and exp <= datetime.now(timezone.utc):
