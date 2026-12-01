@@ -147,4 +147,29 @@ describe("runPlaygroundInference", () => {
 
     expect(adminLogoutSpy).not.toHaveBeenCalled();
   });
+
+  it("returns aborted:true without throwing when aborted before fetch resolves", async () => {
+    const controller = new AbortController();
+    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    });
+
+    const pending = runPlaygroundInference({
+      endpoint: "/v1/responses",
+      virtualKey: "gw-vk-test",
+      payload: { model: "gpt-4o-mini", input: "wait", stream: true },
+      stream: true,
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    const res = await pending;
+    expect(res.aborted).toBe(true);
+    expect(res.status).toBe(0);
+    expect(res.text).toBe("");
+  });
 });

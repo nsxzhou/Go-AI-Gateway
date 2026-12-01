@@ -195,78 +195,108 @@ export interface RunInferenceResult {
   inBandError: { errorType: string; errorCode: string; message: string } | null;
 }
 
+export function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  return (
+    Boolean(signal?.aborted) ||
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
 /**
  * Executes a data-plane inference request via native fetch + ReadableStream + AbortController.
  * Never uses EventSource and never triggers control-plane admin auth redirects on 401.
  */
 export async function runPlaygroundInference(opts: RunInferenceOptions): Promise<RunInferenceResult> {
   const startedAt = performance.now();
-  const response = await fetch(opts.endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${opts.virtualKey.trim()}`,
-      Accept: opts.stream ? "text/event-stream" : "application/json",
-    },
-    body: JSON.stringify(opts.payload),
-    signal: opts.signal,
-  });
+  let response: Response;
+  let requestId: string | null = null;
+  let status = 0;
 
-  const requestId = response.headers.get("x-request-id");
-  opts.onResponseMeta?.({ requestId, status: response.status });
+  try {
+    response = await fetch(opts.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${opts.virtualKey.trim()}`,
+        Accept: opts.stream ? "text/event-stream" : "application/json",
+      },
+      body: JSON.stringify(opts.payload),
+      signal: opts.signal,
+    });
 
-  if (!response.ok) {
-    throw await parseOpenAIErrorResponse(response);
-  }
+    status = response.status;
+    requestId = response.headers.get("x-request-id");
+    opts.onResponseMeta?.({ requestId, status });
 
-  if (!opts.stream) {
-    const raw = (await response.json()) as Record<string, unknown>;
-    let text = "";
-    let usage: PlaygroundUsage | null = null;
-
-    if (opts.endpoint === "/v1/chat/completions") {
-      const choices = raw.choices;
-      if (Array.isArray(choices) && choices.length > 0 && choices[0] && typeof choices[0] === "object") {
-        const msg = (choices[0] as Record<string, unknown>).message as
-          | Record<string, unknown>
-          | undefined;
-        if (msg && typeof msg.content === "string") {
-          text = msg.content;
-        }
-      }
-      const u = raw.usage as Record<string, unknown> | undefined;
-      if (u && typeof u === "object") {
-        const input = typeof u.prompt_tokens === "number" ? u.prompt_tokens : 0;
-        const output = typeof u.completion_tokens === "number" ? u.completion_tokens : 0;
-        const total = typeof u.total_tokens === "number" ? u.total_tokens : input + output;
-        usage = { input_tokens: input, output_tokens: output, total_tokens: total };
-      }
-    } else {
-      text = extractResponsesOutputText(raw);
-      const u = raw.usage as Record<string, unknown> | undefined;
-      if (u && typeof u === "object") {
-        const input = typeof u.input_tokens === "number" ? u.input_tokens : 0;
-        const output = typeof u.output_tokens === "number" ? u.output_tokens : 0;
-        const total = typeof u.total_tokens === "number" ? u.total_tokens : input + output;
-        usage = { input_tokens: input, output_tokens: output, total_tokens: total };
-      }
+    if (!response.ok) {
+      throw await parseOpenAIErrorResponse(response);
     }
 
-    const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
-    if (text) opts.onFullText?.(text);
-    if (usage) opts.onUsage?.(usage);
+    if (!opts.stream) {
+      const raw = (await response.json()) as Record<string, unknown>;
+      let text = "";
+      let usage: PlaygroundUsage | null = null;
 
-    return {
-      aborted: false,
-      requestId,
-      status: response.status,
-      text,
-      ttftMs: null,
-      durationMs,
-      eventCount: 1,
-      usage,
-      inBandError: null,
-    };
+      if (opts.endpoint === "/v1/chat/completions") {
+        const choices = raw.choices;
+        if (Array.isArray(choices) && choices.length > 0 && choices[0] && typeof choices[0] === "object") {
+          const msg = (choices[0] as Record<string, unknown>).message as
+            | Record<string, unknown>
+            | undefined;
+          if (msg && typeof msg.content === "string") {
+            text = msg.content;
+          }
+        }
+        const u = raw.usage as Record<string, unknown> | undefined;
+        if (u && typeof u === "object") {
+          const input = typeof u.prompt_tokens === "number" ? u.prompt_tokens : 0;
+          const output = typeof u.completion_tokens === "number" ? u.completion_tokens : 0;
+          const total = typeof u.total_tokens === "number" ? u.total_tokens : input + output;
+          usage = { input_tokens: input, output_tokens: output, total_tokens: total };
+        }
+      } else {
+        text = extractResponsesOutputText(raw);
+        const u = raw.usage as Record<string, unknown> | undefined;
+        if (u && typeof u === "object") {
+          const input = typeof u.input_tokens === "number" ? u.input_tokens : 0;
+          const output = typeof u.output_tokens === "number" ? u.output_tokens : 0;
+          const total = typeof u.total_tokens === "number" ? u.total_tokens : input + output;
+          usage = { input_tokens: input, output_tokens: output, total_tokens: total };
+        }
+      }
+
+      const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
+      if (text) opts.onFullText?.(text);
+      if (usage) opts.onUsage?.(usage);
+
+      return {
+        aborted: false,
+        requestId,
+        status,
+        text,
+        ttftMs: null,
+        durationMs,
+        eventCount: 1,
+        usage,
+        inBandError: null,
+      };
+    }
+  } catch (err) {
+    if (isAbortError(err, opts.signal)) {
+      return {
+        aborted: true,
+        requestId,
+        status,
+        text: "",
+        ttftMs: null,
+        durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+        eventCount: 0,
+        usage: null,
+        inBandError: null,
+      };
+    }
+    throw err;
   }
 
   if (!response.body) {
@@ -346,9 +376,7 @@ export async function runPlaygroundInference(opts: RunInferenceOptions): Promise
     }
     handleFrames(parser.end());
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      aborted = true;
-    } else if (opts.signal.aborted) {
+    if (isAbortError(err, opts.signal)) {
       aborted = true;
     } else {
       throw err;

@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import {
   buildPlaygroundPayload,
   fetchVirtualKeyModels,
+  isAbortError,
   PlaygroundApiError,
   runPlaygroundInference,
 } from "../api/playground";
@@ -252,6 +253,10 @@ export function PlaygroundPage() {
       }
 
       if (result.aborted) {
+        if (!result.text) {
+          setHistory(prevHistory);
+          setPrompt(trimmedPrompt);
+        }
         setRunStatus("aborted");
       } else if (result.inBandError) {
         setRunStatus("error");
@@ -261,6 +266,10 @@ export function PlaygroundPage() {
     } catch (err) {
       setHistory(prevHistory);
       setPrompt(trimmedPrompt);
+      if (isAbortError(err, controller.signal)) {
+        setRunStatus("aborted");
+        return;
+      }
       setRunStatus("error");
       if (err instanceof PlaygroundApiError) {
         let hint = "请查看请求参数或网关日志";
@@ -721,7 +730,7 @@ export function PlaygroundPage() {
             <span>Input: {formatNumber(usage.input_tokens)}</span>
             <span>Output: {formatNumber(usage.output_tokens)}</span>
           </div>
-        ) : runStatus === "completed" || runStatus === "aborted" ? (
+        ) : runStatus === "completed" || (runStatus === "aborted" && requestId !== null) ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
             本次流响应未附带 usage，网关后端已自动启用启发式估算并记账，请前往 Ledger 核对{" "}
             <code>usage_estimated</code>。
