@@ -39,3 +39,7 @@ _Avoid_: Mapping, Binding, Rule
 **Ledger Entry**:
 记录单次 **Settlement** 结果、Token 细分用量、耗时与状态的不可变消费明细，关联所属 **Tenant**、**Virtual Key**、**Model** 与 **Channel**。
 _Avoid_: Audit Log, Billing Record, Usage Log
+
+**Admin User**:
+登录管理控制台并操作控制面配置与审计查询的单一运维管理员身份，独立于数据面 **Tenant** 与 **Virtual Key** 体系之外。
+_Avoid_: Operator, Superuser, Staff, Root
