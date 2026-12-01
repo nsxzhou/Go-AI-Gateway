@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admin"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admission"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/auth"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
@@ -117,6 +119,29 @@ func run() error {
 		return fmt.Errorf("init relay service: %w", err)
 	}
 
+	adminRepo, err := store.NewAdminRepository(pgPool, cipher)
+	if err != nil {
+		return fmt.Errorf("init admin repository: %w", err)
+	}
+	if err := bootstrapAdminUser(startupCtx, adminRepo, cfg.Security, logger); err != nil {
+		return fmt.Errorf("bootstrap admin user: %w", err)
+	}
+
+	adminSessions, err := auth.NewAdminSessionManager(cfg.Security.JWTSecret, cfg.Security.JWTTTL)
+	if err != nil {
+		return fmt.Errorf("init admin session manager: %w", err)
+	}
+	configSyncer := &clusterConfigSyncer{
+		snapshots: snapStore,
+		rdb:       redisClient,
+		relay:     relaySvc,
+		logger:    logger,
+	}
+	adminHandler, err := admin.NewHandler(adminRepo, adminSessions, configSyncer, relaySvc)
+	if err != nil {
+		return fmt.Errorf("init admin handler: %w", err)
+	}
+
 	drain := server.NewDrainCoordinator()
 	engine, err := server.NewEngine(server.RouterDeps{
 		Logger:        logger,
@@ -126,6 +151,8 @@ func run() error {
 		RedisPing:     func(ctx context.Context) error { return redisClient.Ping(ctx).Err() },
 		Authenticator: authenticator,
 		Relay:         relaySvc,
+		AdminSession:  adminSessions,
+		AdminHandler:  adminHandler,
 	})
 	if err != nil {
 		return fmt.Errorf("init router engine: %w", err)
@@ -133,10 +160,14 @@ func run() error {
 
 	refreshCtx, refreshCancel := context.WithCancel(context.Background())
 	var refreshWg sync.WaitGroup
-	refreshWg.Add(1)
+	refreshWg.Add(2)
 	go func() {
 		defer refreshWg.Done()
 		snapStore.StartRefreshLoop(refreshCtx, cfg.Relay.SnapshotRefreshInterval, logger)
+	}()
+	go func() {
+		defer refreshWg.Done()
+		snapStore.StartPubSubLoop(refreshCtx, redisClient, relaySvc.ResetCircuit, logger)
 	}()
 	defer func() {
 		refreshCancel()
@@ -206,5 +237,36 @@ func run() error {
 	ledgerDrained = true
 
 	logger.Info("gateway shutdown complete")
+	return nil
+}
+
+func bootstrapAdminUser(
+	ctx context.Context,
+	repo *store.AdminRepository,
+	sec config.SecurityConfig,
+	logger *slog.Logger,
+) error {
+	if strings.TrimSpace(sec.AdminPassword) != "" {
+		hash, err := auth.HashPassword(sec.AdminPassword)
+		if err != nil {
+			return err
+		}
+		created, err := repo.EnsureBootstrapAdmin(ctx, sec.AdminUsername, hash)
+		if err != nil {
+			return err
+		}
+		if created && logger != nil {
+			logger.Info("bootstrapped initial admin user", slog.String("username", sec.AdminUsername))
+		}
+		return nil
+	}
+
+	count, err := repo.CountAdminUsers(ctx)
+	if err != nil {
+		return err
+	}
+	if count == 0 && logger != nil {
+		logger.Warn("no admin_users configured and GATEWAY_ADMIN_PASSWORD is empty; control-plane login remains disabled until seeded")
+	}
 	return nil
 }

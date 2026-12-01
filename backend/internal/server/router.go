@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admin"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/auth"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
@@ -22,15 +23,20 @@ type RouterDeps struct {
 	RedisPing     DependencyPing
 	Authenticator auth.VirtualKeyAuthenticator
 	Relay         *relay.Service
+	AdminSession  *auth.AdminSessionManager
+	AdminHandler  *admin.Handler
 }
 
-// NewEngine constructs the Gin router with Unwrap()-safe middlewares, probes, and /v1 data-plane endpoints.
+// NewEngine constructs the Gin router with Unwrap()-safe middlewares, probes, /v1 data-plane, and optional /admin/v1 endpoints.
 func NewEngine(deps RouterDeps) (*gin.Engine, error) {
 	if deps.Authenticator == nil {
 		return nil, errors.New("authenticator must not be nil")
 	}
 	if deps.Relay == nil {
 		return nil, errors.New("relay service must not be nil")
+	}
+	if deps.AdminHandler != nil && deps.AdminSession == nil {
+		return nil, errors.New("admin session manager must not be nil when admin handler is enabled")
 	}
 
 	gin.SetMode(gin.ReleaseMode)
@@ -62,6 +68,47 @@ func NewEngine(deps RouterDeps) (*gin.Engine, error) {
 		v1.POST("/responses", func(c *gin.Context) {
 			handleRelayEndpoint(c, deps.Relay, domain.EndpointResponses)
 		})
+	}
+
+	if deps.AdminHandler != nil {
+		adminV1 := engine.Group("/admin/v1")
+		adminV1.Use(NonStreamTimeoutMiddleware(deps.ServerConfig.NonStreamTimeout))
+		{
+			adminV1.POST("/auth/login", deps.AdminHandler.Login)
+			adminV1.POST("/auth/logout", deps.AdminHandler.Logout)
+
+			authed := adminV1.Group("")
+			authed.Use(AdminAuthMiddleware(deps.AdminSession, auth.AdminSessionCookieName))
+			{
+				authed.GET("/auth/me", deps.AdminHandler.Me)
+				authed.GET("/dashboard/summary", deps.AdminHandler.DashboardSummary)
+
+				authed.GET("/tenants", deps.AdminHandler.ListTenants)
+				authed.POST("/tenants", deps.AdminHandler.CreateTenant)
+				authed.PATCH("/tenants/:id", deps.AdminHandler.UpdateTenant)
+
+				authed.GET("/virtual-keys", deps.AdminHandler.ListVirtualKeys)
+				authed.POST("/virtual-keys", deps.AdminHandler.CreateVirtualKey)
+				authed.PATCH("/virtual-keys/:id", deps.AdminHandler.UpdateVirtualKey)
+				authed.DELETE("/virtual-keys/:id", deps.AdminHandler.RevokeVirtualKey)
+
+				authed.GET("/models", deps.AdminHandler.ListModels)
+				authed.POST("/models", deps.AdminHandler.CreateModel)
+				authed.PATCH("/models/:id", deps.AdminHandler.UpdateModel)
+
+				authed.GET("/channels", deps.AdminHandler.ListChannels)
+				authed.POST("/channels", deps.AdminHandler.CreateChannel)
+				authed.PATCH("/channels/:id", deps.AdminHandler.UpdateChannel)
+				authed.POST("/channels/:id/circuit/reset", deps.AdminHandler.ResetChannelCircuit)
+
+				authed.GET("/routes", deps.AdminHandler.ListRoutes)
+				authed.POST("/routes", deps.AdminHandler.CreateRoute)
+				authed.PATCH("/routes/:id", deps.AdminHandler.UpdateRoute)
+				authed.DELETE("/routes/:id", deps.AdminHandler.DeleteRoute)
+
+				authed.GET("/ledger", deps.AdminHandler.ListLedger)
+			}
+		}
 	}
 
 	return engine, nil

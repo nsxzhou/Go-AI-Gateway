@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admin"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/auth"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
 )
@@ -161,6 +162,48 @@ func VirtualKeyAuthMiddleware(authenticator auth.VirtualKeyAuthenticator) gin.Ha
 		}
 
 		c.Set(ctxKeyIdentity, ident)
+		c.Next()
+	}
+}
+
+// AdminAuthMiddleware authenticates /admin/v1/* requests via HttpOnly Cookie or Authorization Bearer JWT.
+func AdminAuthMiddleware(sessions *auth.AdminSessionManager, cookieName string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var token string
+		if cookieName != "" {
+			if cv, err := c.Cookie(cookieName); err == nil && strings.TrimSpace(cv) != "" {
+				token = strings.TrimSpace(cv)
+			}
+		}
+		if token == "" {
+			if bearer, ok := extractBearerToken(c.GetHeader("Authorization")); ok {
+				token = bearer
+			}
+		}
+		if token == "" {
+			c.JSON(http.StatusUnauthorized, admin.ErrorEnvelope{
+				Error: admin.ErrorDetail{
+					Code:    "unauthorized",
+					Message: "missing admin session token",
+				},
+			})
+			c.Abort()
+			return
+		}
+
+		ident, err := sessions.VerifyToken(token)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, admin.ErrorEnvelope{
+				Error: admin.ErrorDetail{
+					Code:    "unauthorized",
+					Message: "invalid or expired admin session token",
+				},
+			})
+			c.Abort()
+			return
+		}
+
+		c.Request = c.Request.WithContext(auth.WithAdminIdentity(c.Request.Context(), ident))
 		c.Next()
 	}
 }

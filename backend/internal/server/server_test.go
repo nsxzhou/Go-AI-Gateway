@@ -315,6 +315,7 @@ func TestStagedGracefulShutdownAndAccessLogPrivacy(t *testing.T) {
 
 	// Start in-flight SSE stream with sensitive prompt payload to also test log privacy.
 	const secretPrompt = "MY_PRIVATE_SECRET_PROMPT_DO_NOT_LOG"
+	clientHeadersReady := make(chan struct{})
 	sseBodyCh := make(chan string, 1)
 	go func() {
 		req, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/chat/completions",
@@ -322,15 +323,18 @@ func TestStagedGracefulShutdownAndAccessLogPrivacy(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+vkGen.Plaintext)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
+			close(clientHeadersReady)
 			sseBodyCh <- "ERR:" + err.Error()
 			return
 		}
+		close(clientHeadersReady)
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
 		sseBodyCh <- string(b)
 	}()
 
 	<-streamFirstSent
+	<-clientHeadersReady
 
 	// Start slow ordinary request that must survive drainCh closing.
 	shortStatusCh := make(chan int, 1)
@@ -386,3 +390,52 @@ func (w *syncWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	return w.buf.Write(p)
 }
+
+func TestAdminAuthMiddlewareCookieAndBearer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sessions, err := auth.NewAdminSessionManager("0123456789abcdef0123456789abcdef", time.Hour)
+	if err != nil {
+		t.Fatalf("NewAdminSessionManager: %v", err)
+	}
+	user := domain.AdminUser{ID: uuid.New(), Username: "admin"}
+	token, _, err := sessions.IssueToken(user)
+	if err != nil {
+		t.Fatalf("IssueToken: %v", err)
+	}
+
+	eng := gin.New()
+	eng.GET("/admin/v1/protected", AdminAuthMiddleware(sessions, auth.AdminSessionCookieName), func(c *gin.Context) {
+		ident, ok := auth.AdminIdentityFromContext(c.Request.Context())
+		if !ok {
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"username": ident.Username})
+	})
+
+	// 1. Missing credentials -> 401 {"error":{"code":"unauthorized",...}}.
+	recNoAuth := httptest.NewRecorder()
+	eng.ServeHTTP(recNoAuth, httptest.NewRequest(http.MethodGet, "/admin/v1/protected", nil))
+	if recNoAuth.Code != http.StatusUnauthorized || !strings.Contains(recNoAuth.Body.String(), `"unauthorized"`) {
+		t.Fatalf("expected 401 unauthorized envelope, got %d body=%s", recNoAuth.Code, recNoAuth.Body.String())
+	}
+
+	// 2. Valid HttpOnly Cookie succeeds.
+	reqCookie := httptest.NewRequest(http.MethodGet, "/admin/v1/protected", nil)
+	reqCookie.AddCookie(&http.Cookie{Name: auth.AdminSessionCookieName, Value: token})
+	recCookie := httptest.NewRecorder()
+	eng.ServeHTTP(recCookie, reqCookie)
+	if recCookie.Code != http.StatusOK || !strings.Contains(recCookie.Body.String(), `"admin"`) {
+		t.Fatalf("cookie auth failed: code=%d body=%s", recCookie.Code, recCookie.Body.String())
+	}
+
+	// 3. Valid Bearer header also succeeds.
+	reqBearer := httptest.NewRequest(http.MethodGet, "/admin/v1/protected", nil)
+	reqBearer.Header.Set("Authorization", "Bearer "+token)
+	recBearer := httptest.NewRecorder()
+	eng.ServeHTTP(recBearer, reqBearer)
+	if recBearer.Code != http.StatusOK || !strings.Contains(recBearer.Body.String(), `"admin"`) {
+		t.Fatalf("bearer auth failed: code=%d body=%s", recBearer.Code, recBearer.Body.String())
+	}
+}
+
