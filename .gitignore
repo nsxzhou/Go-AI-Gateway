@@ -24,6 +24,8 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 
-# Benchmark temporary outputs
+# Benchmark temporary outputs & Python bytecode
 bench/results/
+__pycache__/
+*.pyc
 *.log

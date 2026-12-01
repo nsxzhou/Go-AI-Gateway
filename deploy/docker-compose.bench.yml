@@ -1,0 +1,132 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: "no"
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      POSTGRES_DB: gateway_bench
+    ports:
+      - "${BENCH_POSTGRES_PORT:-15432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway_bench"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: "no"
+    ports:
+      - "${BENCH_REDIS_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    entrypoint: ["/usr/local/bin/migrate"]
+    command: ["-action=up"]
+    environment:
+      GATEWAY_POSTGRES_DSN: "postgres://gateway:gateway@postgres:5432/gateway_bench?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mock-upstream:
+    build:
+      context: ..
+      dockerfile: bench/mock-upstream/Dockerfile
+    environment:
+      MOCK_LISTEN_ADDR: ":8090"
+      MOCK_TTFT: "${MOCK_TTFT:-500ms}"
+      MOCK_CHUNK_INTERVAL: "${MOCK_CHUNK_INTERVAL:-20ms}"
+      MOCK_CHUNKS: "${MOCK_CHUNKS:-20}"
+    ports:
+      - "${BENCH_MOCK_PORT:-18090}:8090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  go-gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    cpus: 2.0
+    mem_limit: 512m
+    environment:
+      GOMAXPROCS: "2"
+      GATEWAY_SERVER_LISTEN_ADDR: ":8080"
+      GATEWAY_POSTGRES_DSN: "postgres://gateway:gateway@postgres:5432/gateway_bench?sslmode=disable"
+      GATEWAY_REDIS_ADDR: "redis:6379"
+      GATEWAY_MASTER_KEY: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      GATEWAY_JWT_SECRET: "bench-jwt-signing-secret-0123456789abcdef"
+      GATEWAY_ADMIN_USERNAME: "admin"
+      GATEWAY_ADMIN_PASSWORD: "bench-admin-password-123"
+      GATEWAY_ADMISSION_LEASE_TTL: "${BENCH_LEASE_TTL:-2s}"
+      GATEWAY_TELEMETRY_METRICS_ENABLED: "true"
+      GATEWAY_TELEMETRY_PPROF_ENABLED: "true"
+      GATEWAY_RELAY_FIRST_BYTE_TIMEOUT: "30s"
+    ports:
+      - "${BENCH_GO_PORT:-18080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mock-upstream:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  fastapi-baseline:
+    build:
+      context: ..
+      dockerfile: bench/baseline-fastapi/Dockerfile
+    cpus: 2.0
+    mem_limit: 512m
+    environment:
+      GATEWAY_POSTGRES_DSN: "postgres://gateway:gateway@postgres:5432/gateway_bench?sslmode=disable"
+      GATEWAY_REDIS_ADDR: "redis:6379"
+      GATEWAY_MASTER_KEY: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      GATEWAY_ADMISSION_LEASE_TTL: "${BENCH_LEASE_TTL:-2s}"
+      GATEWAY_ADMISSION_DEFAULT_MAX_OUTPUT_TOKENS: "4096"
+      GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL: "10s"
+    ports:
+      - "${BENCH_PY_PORT:-18081}:8081"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mock-upstream:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/readyz')"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  bench-runner:
+    profiles: ["runner"]
+    build:
+      context: ..
+      dockerfile: bench/runner/Dockerfile
+    user: "0:0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../bench/results:/results
+    depends_on:
+      go-gateway:
+        condition: service_healthy
+      fastapi-baseline:
+        condition: service_healthy
