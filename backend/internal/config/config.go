@@ -25,6 +25,14 @@ type Config struct {
 	Admission AdmissionConfig `yaml:"admission"`
 	Ledger    LedgerConfig    `yaml:"ledger"`
 	Security  SecurityConfig  `yaml:"security"`
+	Telemetry TelemetryConfig `yaml:"telemetry"`
+}
+
+// TelemetryConfig controls Prometheus /metrics exposition and optional pprof endpoints.
+type TelemetryConfig struct {
+	MetricsEnabled     bool   `yaml:"metrics_enabled"`
+	PprofEnabled       bool   `yaml:"pprof_enabled"`
+	MetricsBearerToken string `yaml:"metrics_bearer_token"`
 }
 
 // ServerConfig controls net/http + Gin listener timeouts and graceful drain timing.
@@ -157,6 +165,10 @@ func Default() Config {
 			JWTTTL:        24 * time.Hour,
 			AdminUsername: "admin",
 		},
+		Telemetry: TelemetryConfig{
+			MetricsEnabled: true,
+			PprofEnabled:   false,
+		},
 	}
 }
 
@@ -260,6 +272,18 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		*dst = f
 		return nil
 	}
+	setBool := func(key string, dst *bool) error {
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			return nil
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid boolean for %s: %w", key, err)
+		}
+		*dst = b
+		return nil
+	}
 
 	setStr("GATEWAY_SERVER_LISTEN_ADDR", &c.Server.ListenAddr)
 	setStr("GATEWAY_POSTGRES_DSN", &c.Postgres.DSN)
@@ -269,6 +293,13 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 	setStr("GATEWAY_JWT_SECRET", &c.Security.JWTSecret)
 	setStr("GATEWAY_ADMIN_USERNAME", &c.Security.AdminUsername)
 	setStr("GATEWAY_ADMIN_PASSWORD", &c.Security.AdminPassword)
+	setStr("GATEWAY_TELEMETRY_METRICS_BEARER_TOKEN", &c.Telemetry.MetricsBearerToken)
+	if err := setBool("GATEWAY_TELEMETRY_METRICS_ENABLED", &c.Telemetry.MetricsEnabled); err != nil {
+		return err
+	}
+	if err := setBool("GATEWAY_TELEMETRY_PPROF_ENABLED", &c.Telemetry.PprofEnabled); err != nil {
+		return err
+	}
 
 	durFields := []struct {
 		key string
@@ -513,6 +544,7 @@ func (c Config) Redacted() Config {
 	out.Security.MasterKeyBytes = [MasterKeySize]byte{}
 	out.Security.JWTSecret = maskIfSet(out.Security.JWTSecret)
 	out.Security.AdminPassword = maskIfSet(out.Security.AdminPassword)
+	out.Telemetry.MetricsBearerToken = maskIfSet(out.Telemetry.MetricsBearerToken)
 	out.Redis.Password = maskIfSet(out.Redis.Password)
 	out.Postgres.DSN = redactDSN(out.Postgres.DSN)
 	return out

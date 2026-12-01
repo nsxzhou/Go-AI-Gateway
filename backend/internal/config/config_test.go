@@ -41,11 +41,18 @@ security:
 		"GATEWAY_LEDGER_BATCH_SIZE":               "256",
 		"GATEWAY_LEDGER_FLUSH_INTERVAL":           "1s",
 		"GATEWAY_REDIS_PASSWORD":                  "redis-secret",
+		"GATEWAY_TELEMETRY_METRICS_ENABLED":       "false",
+		"GATEWAY_TELEMETRY_PPROF_ENABLED":         "true",
+		"GATEWAY_TELEMETRY_METRICS_BEARER_TOKEN":  "prom-scrape-secret",
 	}
 
 	cfg, err := LoadFromBytes(yamlData, func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatalf("LoadFromBytes failed: %v", err)
+	}
+
+	if cfg.Telemetry.MetricsEnabled || !cfg.Telemetry.PprofEnabled || cfg.Telemetry.MetricsBearerToken != "prom-scrape-secret" {
+		t.Fatalf("unexpected Telemetry config: %+v", cfg.Telemetry)
 	}
 
 	if cfg.Server.ListenAddr != ":18080" {
@@ -98,7 +105,7 @@ security:
 	}
 
 	redacted := cfg.Redacted()
-	if redacted.Security.MasterKey != "***" || redacted.Security.JWTSecret != "***" || redacted.Redis.Password != "***" {
+	if redacted.Security.MasterKey != "***" || redacted.Security.JWTSecret != "***" || redacted.Redis.Password != "***" || redacted.Telemetry.MetricsBearerToken != "***" {
 		t.Fatalf("Redacted did not mask secrets: %+v", redacted)
 	}
 	if redacted.Security.MasterKeyBytes != ([32]byte{}) {
@@ -187,4 +194,24 @@ func TestLoadFromBytesFailFastValidation(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("default telemetry flags and invalid bool env", func(t *testing.T) {
+		validYAML := "postgres:\n  dsn: 'postgres://localhost/db'\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n"
+		cfg, err := LoadFromBytes([]byte(validYAML), nil)
+		if err != nil {
+			t.Fatalf("LoadFromBytes failed: %v", err)
+		}
+		if !cfg.Telemetry.MetricsEnabled || cfg.Telemetry.PprofEnabled || cfg.Telemetry.MetricsBearerToken != "" {
+			t.Fatalf("unexpected default telemetry config: %+v", cfg.Telemetry)
+		}
+		_, err = LoadFromBytes([]byte(validYAML), func(k string) string {
+			if k == "GATEWAY_TELEMETRY_PPROF_ENABLED" {
+				return "not-a-bool"
+			}
+			return ""
+		})
+		if err == nil {
+			t.Fatal("expected error for invalid boolean telemetry env")
+		}
+	})
 }

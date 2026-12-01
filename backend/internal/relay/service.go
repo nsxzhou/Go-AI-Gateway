@@ -29,6 +29,7 @@ type Service struct {
 	resolver   RouteResolver
 	admission  AdmissionController
 	ledger     LedgerRecorder
+	telemetry  TelemetryRecorder
 	httpClient *http.Client
 	circuits   *CircuitRegistry
 	relayCfg   config.RelayConfig
@@ -110,6 +111,7 @@ func NewService(
 		resolver:  resolver,
 		admission: admission,
 		ledger:    ledger,
+		telemetry: NoopTelemetryRecorder{},
 		// Do not set http.Client.Timeout globally; long SSE streams are bounded by first-byte and idle timeouts.
 		httpClient: &http.Client{Transport: transport},
 		circuits:   NewCircuitRegistry(relayCfg.CircuitBreaker),
@@ -120,6 +122,18 @@ func NewService(
 		rngInt64:   rand.Int64N,
 		rngFloat:   rand.Float64,
 	}, nil
+}
+
+// SetTelemetry attaches an observability recorder to the relay service.
+func (s *Service) SetTelemetry(t TelemetryRecorder) {
+	if s == nil {
+		return
+	}
+	if t == nil {
+		s.telemetry = NoopTelemetryRecorder{}
+		return
+	}
+	s.telemetry = t
 }
 
 // CircuitSnapshots returns a copy of all tracked per-Channel circuit breaker states.
@@ -249,7 +263,10 @@ func (s *Service) HandleInference(
 
 	reqCtx := r.Context()
 	var cancelTimeout context.CancelFunc
-	if !parsed.Stream {
+	if parsed.Stream {
+		s.telemetry.IncActiveSSEStreams()
+		defer s.telemetry.DecActiveSSEStreams()
+	} else {
 		timeout := s.serverCfg.NonStreamTimeout
 		if timeout <= 0 {
 			timeout = 30 * time.Second
@@ -432,8 +449,10 @@ func (s *Service) executeNonStreamAttempt(
 		return attemptResult{retryable: true, gwErr: gwErr.(*GatewayError), outcome: OutcomeFailure}
 	}
 
+	attemptStarted := time.Now()
 	resp, err := s.httpClient.Do(upstreamReq)
 	if err != nil {
+		s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, 0, time.Since(attemptStarted).Seconds())
 		if errors.Is(reqCtx.Err(), context.Canceled) {
 			return attemptResult{rawErr: context.Canceled, outcome: OutcomeNeutral}
 		}
@@ -454,6 +473,7 @@ func (s *Service) executeNonStreamAttempt(
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	_ = resp.Body.Close()
 	if readErr != nil {
+		s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, resp.StatusCode, time.Since(attemptStarted).Seconds())
 		return attemptResult{
 			retryable: true,
 			gwErr:     NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed reading upstream response"),
@@ -462,10 +482,12 @@ func (s *Service) executeNonStreamAttempt(
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, resp.StatusCode, time.Since(attemptStarted).Seconds())
 		return classifyUpstreamStatusFailure(resp.StatusCode, respBody, resp.Header.Get("Retry-After"))
 	}
 
 	outBody, usage, convErr := s.prepareNonStreamResponse(endpoint, cand.translatedToResponses, parsed.Model, parsed.RawBody, respBody)
+	s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, resp.StatusCode, time.Since(attemptStarted).Seconds())
 	if convErr != nil {
 		return attemptResult{
 			retryable: true,
@@ -475,6 +497,7 @@ func (s *Service) executeNonStreamAttempt(
 	}
 
 	commitTokens(usage.TotalTokens)
+	s.telemetry.RecordTokenUsage(r.Context(), parsed.Model, cand.target.ChannelName, usage.InputTokens, usage.OutputTokens)
 	meta.InputTokens = usage.InputTokens
 	meta.OutputTokens = usage.OutputTokens
 	meta.TotalTokens = usage.TotalTokens
@@ -521,8 +544,10 @@ func (s *Service) executeStreamAttempt(
 	streamCtx, cancelStream := context.WithCancel(reqCtx)
 	defer cancelStream()
 
+	attemptStarted := time.Now()
 	resp, err := s.doRequestWithPreByteTimeout(reqCtx, streamCtx, cancelStream, upstreamReq, remainingPreByte, drainCh)
 	if err != nil {
+		s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, 0, time.Since(attemptStarted).Seconds())
 		var typedErr *GatewayError
 		if errors.As(err, &typedErr) {
 			if typedErr.Code == ErrCodeServerDraining {
@@ -534,6 +559,7 @@ func (s *Service) executeStreamAttempt(
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, resp.StatusCode, time.Since(attemptStarted).Seconds())
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 		return classifyUpstreamStatusFailure(resp.StatusCode, errBody, resp.Header.Get("Retry-After"))
@@ -541,6 +567,7 @@ func (s *Service) executeStreamAttempt(
 
 	remainingSSE := time.Until(preByteDeadline)
 	if remainingSSE <= 0 {
+		s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, resp.StatusCode, time.Since(attemptStarted).Seconds())
 		_ = resp.Body.Close()
 		return attemptResult{
 			retryable: false,
@@ -560,6 +587,7 @@ func (s *Service) executeStreamAttempt(
 		DrainCh:               drainCh,
 		StartedAt:             started,
 	})
+	s.telemetry.RecordUpstreamAttempt(reqCtx, parsed.Model, cand.target.ChannelName, resp.StatusCode, time.Since(attemptStarted).Seconds())
 	if preByteErr != nil {
 		if outcome.ErrorCode == ErrCodeServerDraining {
 			var drainErr *GatewayError
@@ -583,8 +611,21 @@ func (s *Service) executeStreamAttempt(
 
 	// First byte already written to client: never retry; settle ledger & update circuit breaker.
 	commitTokens(outcome.Usage.TotalTokens)
+	totalDuration := max(0, time.Since(started))
+	respModel := cand.target.UpstreamModel
+	if respModel == "" {
+		respModel = parsed.Model
+	}
+	s.telemetry.RecordStreamFirstToken(r.Context(), parsed.Model, respModel, cand.target.ChannelName, outcome.TTFT.Seconds())
+	if outcome.Usage.OutputTokens >= 2 {
+		genDuration := max(0, totalDuration-outcome.TTFT)
+		itlSec := genDuration.Seconds() / float64(outcome.Usage.OutputTokens-1)
+		s.telemetry.RecordStreamITL(r.Context(), parsed.Model, cand.target.ChannelName, itlSec)
+	}
+	s.telemetry.RecordTokenUsage(r.Context(), parsed.Model, cand.target.ChannelName, outcome.Usage.InputTokens, outcome.Usage.OutputTokens)
+
 	meta.TTFTMs = outcome.TTFTMs
-	meta.DurationMs = max(0, int32(time.Since(started).Milliseconds()))
+	meta.DurationMs = max(0, int32(totalDuration.Milliseconds()))
 	meta.InputTokens = outcome.Usage.InputTokens
 	meta.OutputTokens = outcome.Usage.OutputTokens
 	meta.TotalTokens = outcome.Usage.TotalTokens

@@ -28,6 +28,7 @@ type sseConfig struct {
 
 type sseOutcome struct {
 	HTTPStatus      int
+	TTFT            time.Duration
 	TTFTMs          int32
 	Usage           CanonicalUsage
 	ErrorCode       string
@@ -121,7 +122,9 @@ firstByteReady:
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	outcome.TTFTMs = max(0, int32(time.Since(cfg.StartedAt).Milliseconds()))
+	ttft := max(0, time.Since(cfg.StartedAt))
+	outcome.TTFT = ttft
+	outcome.TTFTMs = max(0, int32(ttft.Milliseconds()))
 
 	done, upstreamErr, writeErr := emitStreamEvent(w, rc, cfg, acc, translator, firstEv)
 	if upstreamErr != "" {

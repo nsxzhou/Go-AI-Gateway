@@ -944,4 +944,105 @@ func TestSharedPreFirstByteTimeoutAcrossAttempts(t *testing.T) {
 	}
 }
 
+type spyTelemetry struct {
+	mu           sync.Mutex
+	ttftCalls    int
+	itlCalls     int
+	usageCalls   int
+	attemptCalls int
+	lastInput    int32
+	lastOutput   int32
+	lastChannel  string
+	activeSSE    atomic.Int64
+}
+
+func (s *spyTelemetry) RecordStreamFirstToken(_ context.Context, _, _, channel string, _ float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ttftCalls++
+	s.lastChannel = channel
+}
+
+func (s *spyTelemetry) RecordStreamITL(_ context.Context, _, _ string, _ float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.itlCalls++
+}
+
+func (s *spyTelemetry) RecordTokenUsage(_ context.Context, _, _ string, inTok, outTok int32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usageCalls++
+	s.lastInput = inTok
+	s.lastOutput = outTok
+}
+
+func (s *spyTelemetry) RecordUpstreamAttempt(_ context.Context, _, _ string, _ int, _ float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attemptCalls++
+}
+
+func (s *spyTelemetry) IncActiveSSEStreams() { s.activeSSE.Add(1) }
+func (s *spyTelemetry) DecActiveSSEStreams() { s.activeSSE.Add(-1) }
+
+func TestServiceTelemetryRecordingAndActiveStreamZeroing(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n")
+		flusher.Flush()
+		time.Sleep(15 * time.Millisecond)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":6,\"total_tokens\":16}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	modelID := uuid.New()
+	chID := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {
+				{
+					Route:         domain.Route{ID: uuid.New(), ChannelID: chID, Priority: 0, Weight: 100},
+					ChannelID:     chID,
+					ChannelName:   "primary-chan",
+					BaseURL:       upstream.URL,
+					ProtocolMode:  domain.ProtocolDual,
+					UpstreamModel: "gpt-4o",
+					APIKey:        "sk-1",
+				},
+			},
+		},
+	}
+
+	spy := &spyTelemetry{}
+	svc, _ := NewService(resolver, nil, nil, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	svc.SetTelemetry(spy)
+	tenant, vk := testIdent()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions,
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	svc.HandleInference(rec, req, domain.EndpointChatCompletions, "req-tel", tenant, vk)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if spy.activeSSE.Load() != 0 {
+		t.Fatalf("activeSSE = %d, want 0", spy.activeSSE.Load())
+	}
+	spy.mu.Lock()
+	defer spy.mu.Unlock()
+	if spy.ttftCalls != 1 || spy.itlCalls != 1 || spy.usageCalls != 1 || spy.attemptCalls != 1 {
+		t.Fatalf("unexpected telemetry counts: ttft=%d itl=%d usage=%d attempts=%d",
+			spy.ttftCalls, spy.itlCalls, spy.usageCalls, spy.attemptCalls)
+	}
+	if spy.lastChannel != "primary-chan" || spy.lastInput != 10 || spy.lastOutput != 6 {
+		t.Fatalf("unexpected recorded labels/tokens: chan=%q in=%d out=%d", spy.lastChannel, spy.lastInput, spy.lastOutput)
+	}
+}
+
 

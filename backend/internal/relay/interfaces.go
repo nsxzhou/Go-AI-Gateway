@@ -84,6 +84,29 @@ type NoopLedgerRecorder struct{}
 // Record is a no-op in Step 2.
 func (NoopLedgerRecorder) Record(_ context.Context, _ domain.LedgerEntry) {}
 
+// TelemetryRecorder captures GenAI latency, token usage, upstream call duration, and active SSE streams.
+type TelemetryRecorder interface {
+	RecordStreamFirstToken(ctx context.Context, requestModel, responseModel, channel string, ttftSeconds float64)
+	RecordStreamITL(ctx context.Context, requestModel, channel string, itlSeconds float64)
+	RecordTokenUsage(ctx context.Context, requestModel, channel string, inputTokens, outputTokens int32)
+	RecordUpstreamAttempt(ctx context.Context, requestModel, channel string, statusCode int, durationSeconds float64)
+	IncActiveSSEStreams()
+	DecActiveSSEStreams()
+}
+
+// NoopTelemetryRecorder is a zero-overhead no-op implementation used when telemetry is unconfigured.
+type NoopTelemetryRecorder struct{}
+
+func (NoopTelemetryRecorder) RecordStreamFirstToken(context.Context, string, string, string, float64) {
+}
+func (NoopTelemetryRecorder) RecordStreamITL(context.Context, string, string, float64) {}
+func (NoopTelemetryRecorder) RecordTokenUsage(context.Context, string, string, int32, int32) {
+}
+func (NoopTelemetryRecorder) RecordUpstreamAttempt(context.Context, string, string, int, float64) {
+}
+func (NoopTelemetryRecorder) IncActiveSSEStreams() {}
+func (NoopTelemetryRecorder) DecActiveSSEStreams() {}
+
 // RequestMeta carries non-sensitive telemetry and access-log attributes populated by relay handlers.
 type RequestMeta struct {
 	TenantID       uuid.UUID

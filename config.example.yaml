@@ -54,3 +54,9 @@ security:
   jwt_ttl: 24h
   admin_username: "admin"
   admin_password: ""
+
+telemetry:
+  metrics_enabled: true
+  # Keep false in production; enable in local dev or benchmark environments for goroutine leak checks.
+  pprof_enabled: false
+  metrics_bearer_token: ""
