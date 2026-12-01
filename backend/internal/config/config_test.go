@@ -24,12 +24,17 @@ security:
   jwt_secret: "yaml-jwt-secret-123456"
 `)
 	env := map[string]string{
-		"GATEWAY_SERVER_LISTEN_ADDR":             ":18080",
-		"GATEWAY_RELAY_FIRST_BYTE_TIMEOUT":       "45s",
-		"GATEWAY_RELAY_MAX_REQUEST_BODY_BYTES":   "8388608",
+		"GATEWAY_SERVER_LISTEN_ADDR":              ":18080",
+		"GATEWAY_RELAY_FIRST_BYTE_TIMEOUT":        "45s",
+		"GATEWAY_RELAY_MAX_REQUEST_BODY_BYTES":    "8388608",
 		"GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL": "20s",
-		"GATEWAY_ADMISSION_LEASE_TTL":            "90s",
-		"GATEWAY_REDIS_PASSWORD":                 "redis-secret",
+		"GATEWAY_ADMISSION_LEASE_TTL":             "90s",
+		"GATEWAY_ADMISSION_REDIS_TIMEOUT":         "250ms",
+		"GATEWAY_ADMISSION_FALLBACK_COOLDOWN":     "5s",
+		"GATEWAY_LEDGER_QUEUE_SIZE":               "8192",
+		"GATEWAY_LEDGER_BATCH_SIZE":               "256",
+		"GATEWAY_LEDGER_FLUSH_INTERVAL":           "1s",
+		"GATEWAY_REDIS_PASSWORD":                  "redis-secret",
 	}
 
 	cfg, err := LoadFromBytes(yamlData, func(k string) string { return env[k] })
@@ -61,8 +66,17 @@ security:
 	if cfg.Admission.LeaseTTL != 90*time.Second {
 		t.Fatalf("LeaseTTL = %v, want 90s", cfg.Admission.LeaseTTL)
 	}
+	if cfg.Admission.RedisTimeout != 250*time.Millisecond {
+		t.Fatalf("RedisTimeout = %v, want 250ms", cfg.Admission.RedisTimeout)
+	}
+	if cfg.Admission.FallbackCooldown != 5*time.Second {
+		t.Fatalf("FallbackCooldown = %v, want 5s", cfg.Admission.FallbackCooldown)
+	}
 	if cfg.Admission.ClusterNodes != 2 {
 		t.Fatalf("ClusterNodes = %d, want 2", cfg.Admission.ClusterNodes)
+	}
+	if cfg.Ledger.QueueSize != 8192 || cfg.Ledger.BatchSize != 256 || cfg.Ledger.FlushInterval != time.Second {
+		t.Fatalf("unexpected Ledger config: %+v", cfg.Ledger)
 	}
 	if cfg.Security.MasterKeyBytes[0] != 0x00 || cfg.Security.MasterKeyBytes[31] != 0x1f {
 		t.Fatalf("unexpected MasterKeyBytes decoded: %x", cfg.Security.MasterKeyBytes)
@@ -128,6 +142,14 @@ func TestLoadFromBytesFailFastValidation(t *testing.T) {
 		{
 			name: "invalid relay body limit",
 			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nrelay:\n  max_request_body_bytes: 0\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
+		},
+		{
+			name: "invalid admission redis timeout",
+			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nadmission:\n  redis_timeout: 0s\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
+		},
+		{
+			name: "invalid ledger queue size",
+			yaml: "postgres:\n  dsn: 'postgres://localhost/db'\nledger:\n  queue_size: 0\nsecurity:\n  master_key: '" + testHexMasterKey + "'\n  jwt_secret: '0123456789abcdef'\n",
 		},
 	}
 

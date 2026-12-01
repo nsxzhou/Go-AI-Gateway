@@ -23,6 +23,7 @@ type Config struct {
 	Postgres  PostgresConfig  `yaml:"postgres"`
 	Redis     RedisConfig     `yaml:"redis"`
 	Admission AdmissionConfig `yaml:"admission"`
+	Ledger    LedgerConfig    `yaml:"ledger"`
 	Security  SecurityConfig  `yaml:"security"`
 }
 
@@ -60,11 +61,20 @@ type RedisConfig struct {
 	DB       int    `yaml:"db"`
 }
 
-// AdmissionConfig controls token reservation defaults and local 1/N fallback behavior.
+// AdmissionConfig controls token reservation defaults, Redis timeouts, and local 1/N fallback behavior.
 type AdmissionConfig struct {
 	ClusterNodes           int           `yaml:"cluster_nodes"`
 	DefaultMaxOutputTokens int32         `yaml:"default_max_output_tokens"`
 	LeaseTTL               time.Duration `yaml:"lease_ttl"`
+	RedisTimeout           time.Duration `yaml:"redis_timeout"`
+	FallbackCooldown       time.Duration `yaml:"fallback_cooldown"`
+}
+
+// LedgerConfig controls the bounded async ledger channel and batch database flushing.
+type LedgerConfig struct {
+	QueueSize     int           `yaml:"queue_size"`
+	BatchSize     int           `yaml:"batch_size"`
+	FlushInterval time.Duration `yaml:"flush_interval"`
 }
 
 // SecurityConfig holds symmetric master key material, JWT signing settings, and bootstrap admin credentials.
@@ -108,6 +118,13 @@ func Default() Config {
 			ClusterNodes:           1,
 			DefaultMaxOutputTokens: 4096,
 			LeaseTTL:               180 * time.Second,
+			RedisTimeout:           150 * time.Millisecond,
+			FallbackCooldown:       3 * time.Second,
+		},
+		Ledger: LedgerConfig{
+			QueueSize:     4096,
+			BatchSize:     128,
+			FlushInterval: 500 * time.Millisecond,
 		},
 		Security: SecurityConfig{
 			JWTTTL:        24 * time.Hour,
@@ -229,6 +246,9 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		{"GATEWAY_RELAY_HEARTBEAT_INTERVAL", &c.Relay.HeartbeatInterval},
 		{"GATEWAY_RELAY_SNAPSHOT_REFRESH_INTERVAL", &c.Relay.SnapshotRefreshInterval},
 		{"GATEWAY_ADMISSION_LEASE_TTL", &c.Admission.LeaseTTL},
+		{"GATEWAY_ADMISSION_REDIS_TIMEOUT", &c.Admission.RedisTimeout},
+		{"GATEWAY_ADMISSION_FALLBACK_COOLDOWN", &c.Admission.FallbackCooldown},
+		{"GATEWAY_LEDGER_FLUSH_INTERVAL", &c.Ledger.FlushInterval},
 		{"GATEWAY_JWT_TTL", &c.Security.JWTTTL},
 	}
 	for _, f := range durFields {
@@ -254,6 +274,12 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 		return err
 	}
 	if err := setInt32("GATEWAY_ADMISSION_DEFAULT_MAX_OUTPUT_TOKENS", &c.Admission.DefaultMaxOutputTokens); err != nil {
+		return err
+	}
+	if err := setInt("GATEWAY_LEDGER_QUEUE_SIZE", &c.Ledger.QueueSize); err != nil {
+		return err
+	}
+	if err := setInt("GATEWAY_LEDGER_BATCH_SIZE", &c.Ledger.BatchSize); err != nil {
 		return err
 	}
 	return nil
@@ -325,6 +351,22 @@ func (c *Config) Validate() error {
 	}
 	if c.Admission.LeaseTTL <= 0 {
 		errs = append(errs, errors.New("admission.lease_ttl must be positive"))
+	}
+	if c.Admission.RedisTimeout <= 0 {
+		errs = append(errs, errors.New("admission.redis_timeout must be positive"))
+	}
+	if c.Admission.FallbackCooldown <= 0 {
+		errs = append(errs, errors.New("admission.fallback_cooldown must be positive"))
+	}
+
+	if c.Ledger.QueueSize <= 0 {
+		errs = append(errs, errors.New("ledger.queue_size must be positive"))
+	}
+	if c.Ledger.BatchSize <= 0 {
+		errs = append(errs, errors.New("ledger.batch_size must be positive"))
+	}
+	if c.Ledger.FlushInterval <= 0 {
+		errs = append(errs, errors.New("ledger.flush_interval must be positive"))
 	}
 
 	keyBytes, err := DecodeMasterKey(c.Security.MasterKey)

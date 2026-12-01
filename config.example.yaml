@@ -28,6 +28,13 @@ admission:
   cluster_nodes: 1
   default_max_output_tokens: 4096
   lease_ttl: 180s
+  redis_timeout: 150ms
+  fallback_cooldown: 3s
+
+ledger:
+  queue_size: 4096
+  batch_size: 128
+  flush_interval: 500ms
 
 security:
   # Override via GATEWAY_MASTER_KEY and GATEWAY_JWT_SECRET in production.
