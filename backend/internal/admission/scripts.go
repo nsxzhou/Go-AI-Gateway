@@ -90,7 +90,7 @@ else
     if swept_tokens > 0 then
         active_reserved = math.max(0, active_reserved - swept_tokens)
         if stored_cap >= 0 then
-            remaining = remaining + swept_tokens
+            remaining = math.min(stored_cap, math.max(0, remaining + swept_tokens))
         end
         quota_dirty = true
     end
@@ -270,7 +270,7 @@ if redis.call('EXISTS', quotaKey) == 1 then
     end
     local active_reserved = math.max(0, (tonumber(qv[3]) or 0) - reserved)
     if total_cap >= 0 then
-        remaining = math.max(0, remaining + delta)
+        remaining = math.min(total_cap, math.max(0, remaining + delta))
     end
     redis.call('HSET', quotaKey, 'remaining', remaining, 'total_cap', total_cap, 'active_reserved', active_reserved)
 end

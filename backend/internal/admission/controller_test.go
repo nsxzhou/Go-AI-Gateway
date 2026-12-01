@@ -520,3 +520,83 @@ func TestConcurrentReserveRaceAndNoDoubleSpend(t *testing.T) {
 
 	_ = fmt.Sprintf("verified stats=%+v", ctrl.Stats())
 }
+
+func TestTotalCapDownscaleClampsRefunds(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("commit refund after cap downscale never exceeds total_cap", func(t *testing.T) {
+		base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		m, rdb := newTestMiniredis(t, base)
+		ctrl, _ := NewController(rdb, config.Default().Admission, discardLogger())
+
+		tenant := testTenant(int64Ptr(1000), 0, 100000, 4096)
+		vk := testVKey(tenant.ID, 0)
+
+		leaseA, err := ctrl.Reserve(ctx, ReserveRequest{
+			Tenant: tenant, VirtualKey: vk, EstimatedInputTokens: 200, MaxOutputTokens: 300,
+		})
+		if err != nil {
+			t.Fatalf("reserve A failed: %v", err)
+		}
+
+		// Admin shrinks total_quota_tokens from 1000 -> 200 and request B syncs total_cap (remaining clamped to 0, B rejected).
+		tenant.TotalQuotaTokens = int64Ptr(200)
+		if _, err := ctrl.Reserve(ctx, ReserveRequest{
+			Tenant: tenant, VirtualKey: vk, EstimatedInputTokens: 50, MaxOutputTokens: 50,
+		}); err == nil {
+			t.Fatal("expected quota_exceeded after cap downscale")
+		}
+		if got := m.HGet(quotaKey(tenant.ID.String()), "total_cap"); got != "200" {
+			t.Fatalf("total_cap = %s, want 200", got)
+		}
+
+		// Request A settles 0 tokens (delta = +500): remaining must clamp to total_cap=200, not rebound to 500.
+		if err := ctrl.Commit(ctx, CommitRequest{
+			LeaseID:           leaseA.LeaseID,
+			TenantID:          tenant.ID,
+			TPMLimit:          tenant.TPMLimit,
+			ActualTotalTokens: 0,
+		}); err != nil {
+			t.Fatalf("commit A failed: %v", err)
+		}
+		if got := m.HGet(quotaKey(tenant.ID.String()), "remaining"); got != "200" {
+			t.Fatalf("remaining after commit refund = %s, want 200 (must not exceed total_cap)", got)
+		}
+	})
+
+	t.Run("expired lease sweep after cap downscale never exceeds total_cap", func(t *testing.T) {
+		base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		m, rdb := newTestMiniredis(t, base)
+		cfg := config.Default().Admission
+		cfg.LeaseTTL = 30 * time.Second
+		ctrl, _ := NewController(rdb, cfg, discardLogger())
+
+		tenant := testTenant(int64Ptr(1000), 0, 100000, 4096)
+		vk := testVKey(tenant.ID, 0)
+
+		if _, err := ctrl.Reserve(ctx, ReserveRequest{
+			Tenant: tenant, VirtualKey: vk, EstimatedInputTokens: 200, MaxOutputTokens: 300,
+		}); err != nil {
+			t.Fatalf("reserve A failed: %v", err)
+		}
+
+		tenant.TotalQuotaTokens = int64Ptr(200)
+		_, _ = ctrl.Reserve(ctx, ReserveRequest{
+			Tenant: tenant, VirtualKey: vk, EstimatedInputTokens: 50, MaxOutputTokens: 50,
+		})
+
+		// Advance clock past LeaseTTL so sweeping lease A refunds 500 tokens when total_cap=200.
+		m.SetTime(base.Add(40 * time.Second))
+		m.FastForward(40 * time.Second)
+
+		if _, err := ctrl.Reserve(ctx, ReserveRequest{
+			Tenant: tenant, VirtualKey: vk, EstimatedInputTokens: 20, MaxOutputTokens: 30,
+		}); err != nil {
+			t.Fatalf("reserve after sweep failed: %v", err)
+		}
+		// Clamped remaining (200) - new reserve (50) = 150.
+		if got := m.HGet(quotaKey(tenant.ID.String()), "remaining"); got != "150" {
+			t.Fatalf("remaining after sweep + reserve = %s, want 150 (clamped at 200 before deduction)", got)
+		}
+	})
+}
