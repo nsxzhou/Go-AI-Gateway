@@ -16,8 +16,10 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admission"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/auth"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/ledger"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/server"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
@@ -83,10 +85,29 @@ func run() error {
 		return fmt.Errorf("init authenticator: %w", err)
 	}
 
+	admissionCtrl, err := admission.NewController(redisClient, cfg.Admission, logger)
+	if err != nil {
+		return fmt.Errorf("init admission controller: %w", err)
+	}
+
+	ledgerWorker, err := ledger.NewWorker(pgPool, cfg.Ledger, logger)
+	if err != nil {
+		return fmt.Errorf("init ledger worker: %w", err)
+	}
+	ledgerWorker.Start()
+	var ledgerDrained bool
+	defer func() {
+		if !ledgerDrained {
+			abortCtx, abortCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+			defer abortCancel()
+			_ = ledgerWorker.Shutdown(abortCtx)
+		}
+	}()
+
 	relaySvc, err := relay.NewService(
 		&snapshotRouteResolver{snapshots: snapStore},
-		relay.NoopAdmissionController{},
-		relay.NoopLedgerRecorder{},
+		&admissionAdapter{ctrl: admissionCtrl},
+		ledgerWorker,
 		cfg.Relay,
 		cfg.Server,
 		cfg.Admission,
@@ -173,9 +194,16 @@ func run() error {
 		return fmt.Errorf("http server exit error: %w", serveErr)
 	}
 
-	// Stage 5: stop background loops (and in Step 3 close(ledgerCh) + ledgerWg.Wait()) before deferred pool closes.
+	// Stage 5: stop background loops, close(ledgerCh) + ledgerWg.Wait() before deferred pool closes.
 	refreshCancel()
 	refreshWg.Wait()
+
+	flushCtx, flushCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+	defer flushCancel()
+	if err := ledgerWorker.Shutdown(flushCtx); err != nil {
+		logger.Warn("ledger shutdown finished with error", slog.String("error", err.Error()))
+	}
+	ledgerDrained = true
 
 	logger.Info("gateway shutdown complete")
 	return nil

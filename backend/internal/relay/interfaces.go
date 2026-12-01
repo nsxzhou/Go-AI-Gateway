@@ -46,6 +46,7 @@ type Lease struct {
 type CommitRequest struct {
 	LeaseID           string
 	TenantID          uuid.UUID
+	TPMLimit          int64
 	ActualTotalTokens int32
 }
 
@@ -90,6 +91,7 @@ type RequestMeta struct {
 	Model          string
 	ChannelID      uuid.UUID
 	UpstreamModel  string
+	AdmissionMode  string
 	Stream         bool
 	TTFTMs         int32
 	DurationMs     int32

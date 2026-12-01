@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
 	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
 )
@@ -120,43 +122,53 @@ func (s *Service) HandleInference(
 		TenantID:     tenant.ID,
 		VirtualKeyID: vk.ID,
 	}
+	var resolvedModelID *uuid.UUID
+	var resolvedChannelID *uuid.UUID
 
 	parsed, err := ParseInboundRequest(endpoint, r.Body, s.relayCfg.MaxRequestBodyBytes, s.admCfg.DefaultMaxOutputTokens)
 	if err != nil {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, err)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, err)
 		return meta
 	}
 	meta.Model = parsed.Model
 	meta.Stream = parsed.Stream
 
 	if !vk.AllowsModel(parsed.Model) {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta,
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
 			NewGatewayError(http.StatusForbidden, ErrTypePermission, ErrCodeModelNotAllowed, "virtual key is not allowed to access model "+parsed.Model))
 		return meta
 	}
 
 	model, ok := s.resolver.ResolveModel(r.Context(), parsed.Model)
 	if !ok || !model.Enabled {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta,
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
 			NewGatewayError(http.StatusNotFound, ErrTypeInvalidRequest, ErrCodeModelNotFound, "model not found or disabled: "+parsed.Model))
 		return meta
+	}
+	if model.ID != uuid.Nil {
+		id := model.ID
+		resolvedModelID = &id
 	}
 
 	targets, err := s.resolver.PlanTargets(r.Context(), model, endpoint)
 	if err != nil || len(targets) == 0 {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta,
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
 			NewGatewayError(http.StatusServiceUnavailable, ErrTypeServer, ErrCodeServiceUnavail, "no available channel for model "+parsed.Model))
 		return meta
 	}
 
-	// Step 2 uses the top candidate target; Step 4 plugs priority/weight retries & circuit breaker here.
+	// Step 2/3 use the top candidate target; Step 4 plugs priority/weight retries & circuit breaker here.
 	target := targets[0]
 	meta.ChannelID = target.ChannelID
 	meta.UpstreamModel = target.UpstreamModel
+	if target.ChannelID != uuid.Nil {
+		id := target.ChannelID
+		resolvedChannelID = &id
+	}
 
 	payload, translatedToResponses, err := parsed.BuildUpstreamPayload(target)
 	if err != nil {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, err)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, err)
 		return meta
 	}
 
@@ -168,8 +180,18 @@ func (s *Service) HandleInference(
 		MaxOutputTokens:      parsed.MaxOutputTokens,
 	})
 	if err != nil {
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, err)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, err)
 		return meta
+	}
+	meta.AdmissionMode = lease.Mode
+
+	commitTokens := func(actual int32) {
+		_ = s.admission.Commit(context.Background(), CommitRequest{
+			LeaseID:           lease.LeaseID,
+			TenantID:          tenant.ID,
+			TPMLimit:          tenant.TPMLimit,
+			ActualTotalTokens: actual,
+		})
 	}
 
 	reqCtx := r.Context()
@@ -186,8 +208,8 @@ func (s *Service) HandleInference(
 	upstreamURL := buildUpstreamURL(target.BaseURL, endpoint, translatedToResponses)
 	upstreamReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, upstreamURL, bytes.NewReader(payload))
 	if err != nil {
-		_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta,
+		commitTokens(0)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
 			NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed to construct upstream request"))
 		return meta
 	}
@@ -201,42 +223,38 @@ func (s *Service) HandleInference(
 	if !parsed.Stream {
 		resp, err := s.httpClient.Do(upstreamReq)
 		if err != nil {
-			_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
+			commitTokens(0)
 			gwErr := NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "upstream request failed")
 			if errors.Is(err, context.DeadlineExceeded) {
 				gwErr = NewGatewayError(http.StatusGatewayTimeout, ErrTypeUpstream, ErrCodeUpstreamTimeout, "upstream request timed out")
 			}
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, gwErr)
+			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, gwErr)
 			return meta
 		}
 		defer resp.Body.Close()
 
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		if readErr != nil {
-			_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta,
+			commitTokens(0)
+			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
 				NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "failed reading upstream response"))
 			return meta
 		}
 		if resp.StatusCode != http.StatusOK {
-			_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, fmtUpstreamBadStatus(resp.StatusCode, respBody))
+			commitTokens(0)
+			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, fmtUpstreamBadStatus(resp.StatusCode, respBody))
 			return meta
 		}
 
 		outBody, usage, convErr := s.prepareNonStreamResponse(endpoint, translatedToResponses, parsed.Model, parsed.RawBody, respBody)
 		if convErr != nil {
-			_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-			s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta,
+			commitTokens(0)
+			s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta,
 				NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "invalid upstream JSON response"))
 			return meta
 		}
 
-		_ = s.admission.Commit(context.Background(), CommitRequest{
-			LeaseID:           lease.LeaseID,
-			TenantID:          tenant.ID,
-			ActualTotalTokens: usage.TotalTokens,
-		})
+		commitTokens(usage.TotalTokens)
 		meta.InputTokens = usage.InputTokens
 		meta.OutputTokens = usage.OutputTokens
 		meta.TotalTokens = usage.TotalTokens
@@ -257,15 +275,15 @@ func (s *Service) HandleInference(
 
 	resp, err := s.doRequestWithPreByteTimeout(reqCtx, streamCtx, cancelStream, upstreamReq, drainCh)
 	if err != nil {
-		_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, err)
+		commitTokens(0)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, err)
 		return meta
 	}
 	if resp.StatusCode != http.StatusOK {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
-		_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, fmtUpstreamBadStatus(resp.StatusCode, errBody))
+		commitTokens(0)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, fmtUpstreamBadStatus(resp.StatusCode, errBody))
 		return meta
 	}
 
@@ -281,16 +299,12 @@ func (s *Service) HandleInference(
 		StartedAt:             started,
 	})
 	if preByteErr != nil {
-		_ = s.admission.Commit(context.Background(), CommitRequest{LeaseID: lease.LeaseID, TenantID: tenant.ID})
-		s.writeErrorAndRecord(w, r, requestID, endpoint, started, &meta, preByteErr)
+		commitTokens(0)
+		s.writeErrorAndRecord(w, r, requestID, endpoint, started, resolvedModelID, resolvedChannelID, &meta, preByteErr)
 		return meta
 	}
 
-	_ = s.admission.Commit(context.Background(), CommitRequest{
-		LeaseID:           lease.LeaseID,
-		TenantID:          tenant.ID,
-		ActualTotalTokens: outcome.Usage.TotalTokens,
-	})
+	commitTokens(outcome.Usage.TotalTokens)
 	meta.TTFTMs = outcome.TTFTMs
 	meta.DurationMs = max(0, int32(time.Since(started).Milliseconds()))
 	meta.InputTokens = outcome.Usage.InputTokens
@@ -395,6 +409,8 @@ func (s *Service) writeErrorAndRecord(
 	requestID string,
 	endpoint string,
 	started time.Time,
+	modelID *uuid.UUID,
+	channelID *uuid.UUID,
 	meta *RequestMeta,
 	err error,
 ) {
@@ -402,11 +418,13 @@ func (s *Service) writeErrorAndRecord(
 	var gwErr *GatewayError
 	if errors.As(err, &gwErr) {
 		meta.ErrorCode = gwErr.Code
-		WriteOpenAIError(w, gwErr.HTTPStatus, gwErr.Type, gwErr.Code, gwErr.Param, gwErr.Message)
+		WriteGatewayError(w, gwErr)
 		s.ledger.Record(r.Context(), domain.LedgerEntry{
 			RequestID:     requestID,
 			TenantID:      meta.TenantID,
 			VirtualKeyID:  meta.VirtualKeyID,
+			ModelID:       modelID,
+			ChannelID:     channelID,
 			Endpoint:      endpoint,
 			UpstreamModel: meta.UpstreamModel,
 			Stream:        meta.Stream,
@@ -419,10 +437,38 @@ func (s *Service) writeErrorAndRecord(
 	}
 	if errors.Is(err, context.Canceled) {
 		meta.ErrorCode = "client_canceled"
+		s.ledger.Record(r.Context(), domain.LedgerEntry{
+			RequestID:     requestID,
+			TenantID:      meta.TenantID,
+			VirtualKeyID:  meta.VirtualKeyID,
+			ModelID:       modelID,
+			ChannelID:     channelID,
+			Endpoint:      endpoint,
+			UpstreamModel: meta.UpstreamModel,
+			Stream:        meta.Stream,
+			HTTPStatus:    499,
+			DurationMs:    meta.DurationMs,
+			ErrorCode:     "client_canceled",
+			CreatedAt:     time.Now().UTC(),
+		})
 		return
 	}
 	meta.ErrorCode = ErrCodeInternalError
 	WriteOpenAIError(w, http.StatusInternalServerError, ErrTypeServer, ErrCodeInternalError, "", "internal gateway error")
+	s.ledger.Record(r.Context(), domain.LedgerEntry{
+		RequestID:     requestID,
+		TenantID:      meta.TenantID,
+		VirtualKeyID:  meta.VirtualKeyID,
+		ModelID:       modelID,
+		ChannelID:     channelID,
+		Endpoint:      endpoint,
+		UpstreamModel: meta.UpstreamModel,
+		Stream:        meta.Stream,
+		HTTPStatus:    http.StatusInternalServerError,
+		DurationMs:    meta.DurationMs,
+		ErrorCode:     ErrCodeInternalError,
+		CreatedAt:     time.Now().UTC(),
+	})
 }
 
 func (s *Service) recordLedger(

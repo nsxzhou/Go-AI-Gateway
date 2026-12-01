@@ -85,6 +85,9 @@ func AccessLogMiddleware(logger *slog.Logger) gin.HandlerFunc {
 					slog.Int("total_tokens", int(meta.TotalTokens)),
 					slog.Bool("usage_estimated", meta.UsageEstimated),
 				)
+				if meta.AdmissionMode != "" {
+					attrs = append(attrs, slog.String("admission_mode", meta.AdmissionMode))
+				}
 				if meta.ErrorCode != "" {
 					attrs = append(attrs, slog.String("error_code", meta.ErrorCode))
 				}

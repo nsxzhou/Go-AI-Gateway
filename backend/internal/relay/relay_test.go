@@ -499,3 +499,108 @@ func TestChatPassthroughPreservesFieldsAndUsageChunk(t *testing.T) {
 		t.Fatalf("expected usage chunk passed through to client:\n%s", rec.Body.String())
 	}
 }
+
+type stubAdmission struct {
+	reserveFn func(ctx context.Context, req ReserveRequest) (Lease, error)
+	commitMu  sync.Mutex
+	commits   []CommitRequest
+}
+
+func (a *stubAdmission) Reserve(ctx context.Context, req ReserveRequest) (Lease, error) {
+	return a.reserveFn(ctx, req)
+}
+
+func (a *stubAdmission) Commit(_ context.Context, req CommitRequest) error {
+	a.commitMu.Lock()
+	defer a.commitMu.Unlock()
+	a.commits = append(a.commits, req)
+	return nil
+}
+
+func TestRelay429RetryAfterAndPreFirstByteCancelLedger(t *testing.T) {
+	modelID := uuid.New()
+	channelID := uuid.New()
+	stopUpstream := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-stopUpstream:
+		}
+	}))
+	defer func() {
+		close(stopUpstream)
+		upstream.CloseClientConnections()
+		upstream.Close()
+	}()
+
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {{
+				Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: channelID, Weight: 100, Enabled: true},
+				ChannelID:     channelID,
+				BaseURL:       upstream.URL,
+				ProtocolMode:  domain.ProtocolDual,
+				UpstreamModel: "gpt-4o",
+				APIKey:        "sk-1",
+			}},
+		},
+	}
+
+	tenant, vk := testIdent()
+	ledger := &recordingLedger{}
+
+	// 1. 429 from admission must write Retry-After header and record ModelID + ChannelID.
+	adm429 := &stubAdmission{
+		reserveFn: func(context.Context, ReserveRequest) (Lease, error) {
+			return Lease{}, &GatewayError{
+				HTTPStatus:    http.StatusTooManyRequests,
+				Type:          ErrTypeRateLimit,
+				Code:          ErrCodeQuotaExceeded,
+				Message:       "quota exceeded",
+				RetryAfterSec: 17,
+			}
+		},
+	}
+	svc429, _ := NewService(resolver, adm429, ledger, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	rec429 := httptest.NewRecorder()
+	req429 := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+	meta429 := svc429.HandleInference(rec429, req429, domain.EndpointChatCompletions, "req-429", tenant, vk)
+	if rec429.Code != http.StatusTooManyRequests || rec429.Header().Get("Retry-After") != "17" || meta429.ErrorCode != ErrCodeQuotaExceeded {
+		t.Fatalf("unexpected 429 response: code=%d retry-after=%q meta=%+v", rec429.Code, rec429.Header().Get("Retry-After"), meta429)
+	}
+
+	// 2. Pre-first-byte client cancellation must commit 0 and record 499 client_canceled entry.
+	admCancel := &stubAdmission{
+		reserveFn: func(context.Context, ReserveRequest) (Lease, error) {
+			return Lease{LeaseID: "lease-cancel", ReservedTokens: 100, Mode: "redis_lua"}, nil
+		},
+	}
+	svcCancel, _ := NewService(resolver, admCancel, ledger, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	reqCtx, cancel := context.WithCancel(context.Background())
+	reqCancel := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(reqCtx)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	recCancel := httptest.NewRecorder()
+	metaCancel := svcCancel.HandleInference(recCancel, reqCancel, domain.EndpointChatCompletions, "req-cancel", tenant, vk)
+	if metaCancel.ErrorCode != "client_canceled" || metaCancel.AdmissionMode != "redis_lua" {
+		t.Fatalf("unexpected cancel meta: %+v", metaCancel)
+	}
+	if len(admCancel.commits) != 1 || admCancel.commits[0].ActualTotalTokens != 0 {
+		t.Fatalf("expected 0-token commit on pre-byte cancel, got %+v", admCancel.commits)
+	}
+
+	entries := ledger.Entries()
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 ledger entries, got %d", len(entries))
+	}
+	if entries[0].ModelID == nil || *entries[0].ModelID != modelID || entries[0].ChannelID == nil || *entries[0].ChannelID != channelID {
+		t.Fatalf("429 ledger entry missing resolved model/channel IDs: %+v", entries[0])
+	}
+	if entries[1].HTTPStatus != 499 || entries[1].ErrorCode != "client_canceled" || entries[1].TotalTokens != 0 {
+		t.Fatalf("expected 499 client_canceled ledger entry, got %+v", entries[1])
+	}
+}

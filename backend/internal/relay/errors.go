@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 )
 
 const (
@@ -20,6 +21,8 @@ const (
 	ErrCodeModelNotFound     = "model_not_found"
 	ErrCodeUnsupportedTool   = "unsupported_tool_type"
 	ErrCodeStatefulRejected  = "stateful_responses_unsupported"
+	ErrCodeQuotaExceeded     = "quota_exceeded"
+	ErrCodeRateLimitExceeded = "rate_limit_exceeded"
 	ErrCodeServiceUnavail    = "service_unavailable"
 	ErrCodeServerDraining    = "server_draining"
 	ErrCodeUpstreamError     = "upstream_error"
@@ -43,12 +46,13 @@ type OpenAIErrorEnvelope struct {
 
 // GatewayError represents a classified HTTP/OpenAI error returned prior to writing SSE bytes.
 type GatewayError struct {
-	HTTPStatus int
-	Type       string
-	Code       string
-	Message    string
-	Param      string
-	Err        error
+	HTTPStatus    int
+	Type          string
+	Code          string
+	Message       string
+	Param         string
+	RetryAfterSec int
+	Err           error
 }
 
 func (e *GatewayError) Error() string {
@@ -97,6 +101,17 @@ func WriteOpenAIError(w http.ResponseWriter, status int, errType, code, param, m
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(NewOpenAIErrorEnvelope(errType, code, param, message))
+}
+
+// WriteGatewayError writes a GatewayError as an OpenAI error payload, attaching Retry-After when positive.
+func WriteGatewayError(w http.ResponseWriter, gwErr *GatewayError) {
+	if gwErr == nil {
+		return
+	}
+	if gwErr.RetryAfterSec > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(gwErr.RetryAfterSec))
+	}
+	WriteOpenAIError(w, gwErr.HTTPStatus, gwErr.Type, gwErr.Code, gwErr.Param, gwErr.Message)
 }
 
 // IsRetryableUpstreamStatus reports whether an upstream HTTP status code may trigger
