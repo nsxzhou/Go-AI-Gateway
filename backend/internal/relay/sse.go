@@ -126,7 +126,11 @@ firstByteReady:
 	outcome.TTFT = ttft
 	outcome.TTFTMs = max(0, int32(ttft.Milliseconds()))
 
-	done, upstreamErr, writeErr := emitStreamEvent(w, rc, cfg, acc, translator, firstEv)
+	seenTerminalEvent := false
+	done, seenTerminal, upstreamErr, writeErr := emitStreamEvent(w, rc, cfg, acc, translator, firstEv)
+	if seenTerminal {
+		seenTerminalEvent = true
+	}
 	if upstreamErr != "" {
 		outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 		outcome.ErrorCode = upstreamErr
@@ -187,8 +191,7 @@ firstByteReady:
 			idleTimer.Reset(cfg.IdleTimeout)
 
 			if res.err != nil {
-				if errors.Is(res.err, io.EOF) && cfg.Endpoint == domain.EndpointResponses && !cfg.TranslatedToResponses {
-					// Native Responses API terminates with response.completed / response.failed without [DONE].
+				if errors.Is(res.err, io.EOF) && seenTerminalEvent {
 					outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 					return outcome, nil
 				}
@@ -199,7 +202,10 @@ firstByteReady:
 				return outcome, nil
 			}
 
-			done, upstreamErr, err := emitStreamEvent(w, rc, cfg, acc, translator, res.ev)
+			done, seenTerminal, upstreamErr, err := emitStreamEvent(w, rc, cfg, acc, translator, res.ev)
+			if seenTerminal {
+				seenTerminalEvent = true
+			}
 			if upstreamErr != "" {
 				outcome.Usage = acc.FinalizeUsage(cfg.RawRequestBody)
 				outcome.ErrorCode = upstreamErr
@@ -226,10 +232,10 @@ func emitStreamEvent(
 	acc *streamAccumulator,
 	translator *responsesStreamTranslator,
 	ev CanonicalStreamEvent,
-) (done bool, upstreamErr string, err error) {
+) (done bool, seenTerminal bool, upstreamErr string, err error) {
 	trimmedData := strings.TrimSpace(ev.Data)
 	if trimmedData == "" {
-		return false, "", nil
+		return false, false, "", nil
 	}
 
 	if cfg.TranslatedToResponses {
@@ -237,10 +243,10 @@ func emitStreamEvent(
 			finalUsage := acc.FinalizeUsage(cfg.RawRequestBody)
 			for _, outEv := range translator.Finish(finalUsage) {
 				if err := writeSSEFrame(w, outEv); err != nil {
-					return false, "", err
+					return false, false, "", err
 				}
 			}
-			return true, "", rc.Flush()
+			return true, true, "", rc.Flush()
 		}
 		acc.AppendChatChunk([]byte(trimmedData))
 		outEvents, decErr := translator.FeedChatChunk([]byte(trimmedData))
@@ -250,45 +256,67 @@ func emitStreamEvent(
 				_ = writeSSEFrame(w, errEv)
 			}
 			_ = rc.Flush()
-			return true, ErrCodeUpstreamError, nil
+			return true, true, ErrCodeUpstreamError, nil
 		}
 		for _, outEv := range outEvents {
 			if err := writeSSEFrame(w, outEv); err != nil {
-				return false, "", err
+				return false, false, "", err
 			}
 		}
 		if len(outEvents) > 0 {
 			if err := rc.Flush(); err != nil {
-				return false, "", err
+				return false, false, "", err
 			}
 		}
-		return false, "", nil
+		return false, false, "", nil
 	}
 
 	// Same-protocol passthrough (Chat Completions or native Responses).
 	if cfg.Endpoint == domain.EndpointChatCompletions {
 		if trimmedData == "[DONE]" {
 			if err := writeSSEFrame(w, CanonicalStreamEvent{Data: "[DONE]"}); err != nil {
-				return false, "", err
+				return false, false, "", err
 			}
-			return true, "", rc.Flush()
+			return true, true, "", rc.Flush()
 		}
 		acc.AppendChatChunk([]byte(trimmedData))
 		if err := writeSSEFrame(w, ev); err != nil {
-			return false, "", err
+			return false, false, "", err
 		}
-		return false, "", rc.Flush()
+		return false, false, "", rc.Flush()
 	}
 
 	// Native Responses passthrough.
 	acc.AppendResponsesEvent([]byte(trimmedData))
 	if err := writeSSEFrame(w, ev); err != nil {
-		return false, "", err
+		return false, false, "", err
 	}
 	if err := rc.Flush(); err != nil {
-		return false, "", err
+		return false, false, "", err
 	}
-	return ev.Event == "response.completed" || ev.Event == "response.failed" || ev.Event == "response.incomplete", "", nil
+	evType := detectResponsesEventType(ev, trimmedData)
+	if isTerminalResponsesEvent(evType) {
+		return true, true, "", nil
+	}
+	// Preserve error->response.failed sequence if upstream emits both, while avoiding duplicate in-band errors on immediate EOF.
+	return false, evType == "error", "", nil
+}
+
+func detectResponsesEventType(ev CanonicalStreamEvent, trimmedData string) string {
+	if name := strings.TrimSpace(ev.Event); name != "" && name != "message" {
+		return name
+	}
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal([]byte(trimmedData), &envelope) == nil {
+		return strings.TrimSpace(envelope.Type)
+	}
+	return ""
+}
+
+func isTerminalResponsesEvent(evType string) bool {
+	return evType == "response.completed" || evType == "response.failed" || evType == "response.incomplete"
 }
 
 func emitInBandError(

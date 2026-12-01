@@ -201,14 +201,18 @@ func translateResponsesToCanonical(rawFields map[string]json.RawMessage, upstrea
 		})
 	}
 
-	inputMsgs, err := parseResponsesInput(rawFields["input"])
+	rawInput, hasInput := rawFields["input"]
+	if !hasInput || isJSONNull(rawInput) {
+		return nil, NewGatewayError(http.StatusBadRequest, ErrTypeInvalidRequest, ErrCodeInvalidRequest, "field 'input' is required")
+	}
+	inputMsgs, err := parseResponsesInput(rawInput)
 	if err != nil {
 		return nil, err
 	}
-	req.Messages = append(req.Messages, inputMsgs...)
-	if len(req.Messages) == 0 {
+	if len(inputMsgs) == 0 {
 		return nil, NewGatewayError(http.StatusBadRequest, ErrTypeInvalidRequest, ErrCodeInvalidRequest, "field 'input' is required")
 	}
+	req.Messages = append(req.Messages, inputMsgs...)
 
 	if rawTools, exists := rawFields["tools"]; exists && !isJSONNull(rawTools) {
 		tools, err := parseResponsesTools(rawTools)

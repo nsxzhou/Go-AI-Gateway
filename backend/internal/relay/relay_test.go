@@ -1045,4 +1045,135 @@ func TestServiceTelemetryRecordingAndActiveStreamZeroing(t *testing.T) {
 	}
 }
 
+func TestNativeResponsesStreamPrematureEOFTriggersInBandErrorAndTripsCircuit(t *testing.T) {
+	t.Run("premature EOF without terminal event emits in-band error and trips circuit", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher := w.(http.Flusher)
+			_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n")
+			_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
+			flusher.Flush()
+			// Abruptly close TCP cleanly without response.completed / response.failed / response.incomplete.
+		}))
+		defer upstream.Close()
+
+		modelID := uuid.New()
+		chID := uuid.New()
+		resolver := &stubResolver{
+			models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+			targets: map[uuid.UUID][]UpstreamTarget{
+				modelID: {{
+					Route:         domain.Route{ID: uuid.New(), ChannelID: chID, Priority: 0, Weight: 100},
+					ChannelID:     chID,
+					ChannelName:   "native-resp",
+					BaseURL:       upstream.URL,
+					ProtocolMode:  domain.ProtocolDual,
+					UpstreamModel: "gpt-4o",
+					APIKey:        "sk-1",
+				}},
+			},
+		}
+
+		relayCfg := config.Default().Relay
+		relayCfg.CircuitBreaker.ConsecutiveFailures = 1
+		ledger := &recordingLedger{}
+		svc, err := NewService(resolver, nil, ledger, relayCfg, config.Default().Server, config.Default().Admission, nil)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		tenant, vk := testIdent()
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, domain.EndpointResponses,
+			strings.NewReader(`{"model":"gpt-4o","stream":true,"input":"hi"}`))
+		meta := svc.HandleInference(rec, req, domain.EndpointResponses, "req-resp-eof", tenant, vk)
+
+		if meta.ErrorCode != ErrCodeUpstreamError {
+			t.Fatalf("ErrorCode = %q, want %q", meta.ErrorCode, ErrCodeUpstreamError)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "event: error") || !strings.Contains(body, "event: response.failed") || !strings.Contains(body, "upstream SSE stream interrupted") {
+			t.Fatalf("expected Responses in-band error frames, got:\n%s", body)
+		}
+		if snap := svc.ChannelCircuit(chID); snap.State != CircuitOpen {
+			t.Fatalf("expected circuit Open after premature native Responses EOF, got %+v", snap)
+		}
+		if len(ledger.entries) != 1 || ledger.entries[0].ErrorCode != ErrCodeUpstreamError {
+			t.Fatalf("expected ledger entry with upstream_error, got %+v", ledger.entries)
+		}
+	})
+
+	t.Run("data-only response.completed without event header completes cleanly", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher := w.(http.Flusher)
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7}}}\n\n")
+			flusher.Flush()
+		}))
+		defer upstream.Close()
+
+		modelID := uuid.New()
+		chID := uuid.New()
+		resolver := &stubResolver{
+			models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+			targets: map[uuid.UUID][]UpstreamTarget{
+				modelID: {{
+					Route:         domain.Route{ID: uuid.New(), ChannelID: chID, Priority: 0, Weight: 100},
+					ChannelID:     chID,
+					ChannelName:   "native-resp",
+					BaseURL:       upstream.URL,
+					ProtocolMode:  domain.ProtocolResponsesOnly,
+					UpstreamModel: "gpt-4o",
+					APIKey:        "sk-1",
+				}},
+			},
+		}
+
+		relayCfg := config.Default().Relay
+		relayCfg.CircuitBreaker.ConsecutiveFailures = 1
+		svc, _ := NewService(resolver, nil, nil, relayCfg, config.Default().Server, config.Default().Admission, nil)
+		tenant, vk := testIdent()
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, domain.EndpointResponses,
+			strings.NewReader(`{"model":"gpt-4o","stream":true,"input":"hi"}`))
+		meta := svc.HandleInference(rec, req, domain.EndpointResponses, "req-resp-data-only", tenant, vk)
+
+		if meta.ErrorCode != "" || meta.TotalTokens != 7 {
+			t.Fatalf("unexpected meta for data-only completion: %+v", meta)
+		}
+		if strings.Contains(rec.Body.String(), "upstream SSE stream interrupted") {
+			t.Fatalf("unexpected synthetic error frame:\n%s", rec.Body.String())
+		}
+		if snap := svc.ChannelCircuit(chID); snap.State != CircuitClosed {
+			t.Fatalf("expected circuit Closed, got %+v", snap)
+		}
+	})
+}
+
+func TestResponsesFallbackRequiresInputEvenWithInstructions(t *testing.T) {
+	target := UpstreamTarget{
+		ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+		UpstreamModel: "gpt-4o",
+	}
+	for _, body := range []string{
+		`{"model":"gpt-4o","instructions":"only system"}`,
+		`{"model":"gpt-4o","instructions":"only system","input":null}`,
+		`{"model":"gpt-4o","instructions":"only system","input":[]}`,
+	} {
+		parsed, err := ParseInboundRequest(domain.EndpointResponses, strings.NewReader(body), 1<<20, 4096)
+		if err != nil {
+			t.Fatalf("ParseInboundRequest(%s) unexpected err: %v", body, err)
+		}
+		_, _, err = parsed.BuildUpstreamPayload(target)
+		if err == nil {
+			t.Fatalf("expected 400 error when translating %s", body)
+		}
+		gwErr, ok := err.(*GatewayError)
+		if !ok || gwErr.HTTPStatus != http.StatusBadRequest || !strings.Contains(gwErr.Message, "field 'input' is required") {
+			t.Fatalf("unexpected error for %s: %+v", body, err)
+		}
+	}
+}
 
