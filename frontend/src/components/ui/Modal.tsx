@@ -83,6 +83,7 @@ interface ConfirmDialogProps {
   confirmLabel: string;
   variant?: "danger" | "primary";
   loading?: boolean;
+  error?: string | null;
   onConfirm: () => void | Promise<void>;
 }
 
@@ -94,6 +95,7 @@ export function ConfirmDialog({
   confirmLabel,
   variant = "danger",
   loading = false,
+  error = null,
   onConfirm,
 }: ConfirmDialogProps) {
   return (
@@ -113,6 +115,14 @@ export function ConfirmDialog({
       }
     >
       <p className="text-sm text-slate-600 leading-relaxed m-0">{description}</p>
+      {error ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 break-words"
+        >
+          {error}
+        </div>
+      ) : null}
     </Modal>
   );
 }

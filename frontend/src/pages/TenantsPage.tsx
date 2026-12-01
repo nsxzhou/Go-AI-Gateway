@@ -71,6 +71,7 @@ export function TenantsPage() {
   const [revealedKey, setRevealedKey] = useState<CreatedVirtualKey | null>(null);
   const [secretCopied, setSecretCopied] = useState(false);
   const [revokingTarget, setRevokingTarget] = useState<VirtualKey | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const tenantsQuery = useQuery({
     queryKey: ["tenants"],
@@ -215,9 +216,14 @@ export function TenantsPage() {
 
   const revokeMutation = useMutation({
     mutationFn: (id: string) => revokeVirtualKey(id),
+    onMutate: () => setRevokeError(null),
     onSuccess: () => {
+      setRevokeError(null);
       setRevokingTarget(null);
       void queryClient.invalidateQueries({ queryKey: ["virtual-keys", activeTenant?.id] });
+    },
+    onError: (err) => {
+      setRevokeError(err instanceof ApiClientError || err instanceof Error ? err.message : "吊销失败");
     },
   });
 
@@ -586,7 +592,10 @@ export function TenantsPage() {
                                 className={
                                   isRevoked ? "" : "text-red-600 hover:bg-red-50 hover:text-red-700"
                                 }
-                                onClick={() => setRevokingTarget(vk)}
+                                onClick={() => {
+                                  setRevokeError(null);
+                                  setRevokingTarget(vk);
+                                }}
                               >
                                 {isRevoked ? "已吊销" : "吊销"}
                               </Button>
@@ -918,7 +927,10 @@ export function TenantsPage() {
       <ConfirmDialog
         open={revokingTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setRevokingTarget(null);
+          if (!open) {
+            setRevokeError(null);
+            setRevokingTarget(null);
+          }
         }}
         title="确认不可逆软吊销 Virtual Key？"
         description={
@@ -929,6 +941,7 @@ export function TenantsPage() {
         confirmLabel="确认吊销"
         variant="danger"
         loading={revokeMutation.isPending}
+        error={revokeError}
         onConfirm={() => {
           if (revokingTarget) {
             revokeMutation.mutate(revokingTarget.id);

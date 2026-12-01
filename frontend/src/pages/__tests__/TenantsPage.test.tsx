@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as adminApi from "../../api/admin";
+import { ApiClientError } from "../../api/client";
 import type { CreatedVirtualKey, Tenant } from "../../api/types";
 import { TenantsPage } from "../TenantsPage";
 
@@ -120,5 +121,33 @@ describe("TenantsPage", () => {
       "gw-vk-secret-one-time-plaintext",
     );
     expect(window.localStorage.getItem("gw.playground.virtual_key")).toBeNull();
+  });
+
+  it("displays backend error inside ConfirmDialog when revoking Virtual Key fails", async () => {
+    vi.spyOn(adminApi, "listVirtualKeys").mockResolvedValue([
+      {
+        id: "33333333-3333-3333-3333-333333333333",
+        tenant_id: sampleTenant.id,
+        name: "prod-key",
+        key_prefix: "gw-vk-prod",
+        allowed_models: ["*"],
+        rpm_limit: 0,
+        status: "active",
+        expires_at: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(adminApi, "revokeVirtualKey").mockRejectedValue(
+      new ApiClientError(500, "internal_error", "数据库吊销操作超时"),
+    );
+    const user = userEvent.setup();
+
+    renderTenantsPage();
+
+    await user.click(await screen.findByRole("button", { name: "吊销" }));
+    await user.click(await screen.findByRole("button", { name: "确认吊销" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("数据库吊销操作超时");
   });
 });

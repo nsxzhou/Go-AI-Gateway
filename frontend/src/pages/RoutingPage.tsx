@@ -33,6 +33,10 @@ const protocolDescriptions: Record<ProtocolMode, string> = {
   responses_only: "仅原生支持 /v1/responses（不接受 /v1/chat/completions）",
 };
 
+function formatMutationError(err: unknown, fallback: string): string {
+  return err instanceof ApiClientError || err instanceof Error ? err.message : fallback;
+}
+
 export function RoutingPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -69,6 +73,7 @@ export function RoutingPage() {
   const [rEnabled, setREnabled] = useState(true);
   const [rFormError, setRFormError] = useState<string | null>(null);
   const [deletingRoute, setDeletingRoute] = useState<Route | null>(null);
+  const [deleteRouteError, setDeleteRouteError] = useState<string | null>(null);
 
   // Channel Drawer state
   const [channelDrawerOpen, setChannelDrawerOpen] = useState(false);
@@ -80,6 +85,7 @@ export function RoutingPage() {
   const [cEnabled, setCEnabled] = useState(true);
   const [cFormError, setCFormError] = useState<string | null>(null);
   const [resettingChannelId, setResettingChannelId] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
   const modelsQuery = useQuery({ queryKey: ["models"], queryFn: listModels });
   const channelsQuery = useQuery({ queryKey: ["channels"], queryFn: listChannels });
@@ -159,7 +165,11 @@ export function RoutingPage() {
 
   const toggleModelMutation = useMutation({
     mutationFn: (m: Model) => updateModel(m.id, { enabled: !m.enabled }),
+    onMutate: () => setActionMsg(null),
     onSuccess: invalidateRouting,
+    onError: (err) => {
+      setActionMsg({ tone: "err", text: formatMutationError(err, "切换模型状态失败") });
+    },
   });
 
   const routeMutation = useMutation({
@@ -204,9 +214,14 @@ export function RoutingPage() {
 
   const deleteRouteMutation = useMutation({
     mutationFn: (id: string) => deleteRoute(id),
+    onMutate: () => setDeleteRouteError(null),
     onSuccess: () => {
+      setDeleteRouteError(null);
       setDeletingRoute(null);
       invalidateRouting();
+    },
+    onError: (err) => {
+      setDeleteRouteError(formatMutationError(err, "删除 Route 失败"));
     },
   });
 
@@ -246,8 +261,20 @@ export function RoutingPage() {
 
   const resetCircuitMutation = useMutation({
     mutationFn: (id: string) => resetChannelCircuit(id),
-    onMutate: (id) => setResettingChannelId(id),
-    onSuccess: invalidateRouting,
+    onMutate: (id) => {
+      setActionMsg(null);
+      setResettingChannelId(id);
+    },
+    onSuccess: (updated) => {
+      setActionMsg({
+        tone: "ok",
+        text: `已向集群广播重置 Channel "${updated.name}" 熔断器`,
+      });
+      invalidateRouting();
+    },
+    onError: (err) => {
+      setActionMsg({ tone: "err", text: formatMutationError(err, "重置熔断失败") });
+    },
     onSettled: () => setResettingChannelId(null),
   });
 
@@ -397,6 +424,19 @@ export function RoutingPage() {
           message="无法读取 Model / Channel / Route 配置，请确认控制面连接正常。"
           onRetry={invalidateRouting}
         />
+      ) : null}
+
+      {actionMsg ? (
+        <div
+          role={actionMsg.tone === "err" ? "alert" : "status"}
+          className={`px-4 py-2.5 rounded-lg border text-xs ${
+            actionMsg.tone === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-red-50 border-red-200 text-red-700"
+          }`}
+        >
+          {actionMsg.text}
+        </div>
       ) : null}
 
       {activeTab === "topology" ? (
@@ -661,7 +701,10 @@ export function RoutingPage() {
                                       size="sm"
                                       className="text-red-600 hover:bg-red-50 hover:text-red-700"
                                       icon={<Trash2 className="h-3.5 w-3.5" />}
-                                      onClick={() => setDeletingRoute(rt)}
+                                      onClick={() => {
+                                        setDeleteRouteError(null);
+                                        setDeletingRoute(rt);
+                                      }}
                                     >
                                       删除
                                     </Button>
@@ -1026,7 +1069,10 @@ export function RoutingPage() {
       <ConfirmDialog
         open={deletingRoute !== null}
         onOpenChange={(open) => {
-          if (!open) setDeletingRoute(null);
+          if (!open) {
+            setDeleteRouteError(null);
+            setDeletingRoute(null);
+          }
         }}
         title="确认删除该 Route？"
         description={
@@ -1037,6 +1083,7 @@ export function RoutingPage() {
         confirmLabel="确认删除"
         variant="danger"
         loading={deleteRouteMutation.isPending}
+        error={deleteRouteError}
         onConfirm={() => {
           if (deletingRoute) deleteRouteMutation.mutate(deletingRoute.id);
         }}

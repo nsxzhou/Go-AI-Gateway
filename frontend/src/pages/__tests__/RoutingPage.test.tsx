@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as adminApi from "../../api/admin";
+import { ApiClientError } from "../../api/client";
 import { RoutingPage } from "../RoutingPage";
 
 describe("RoutingPage", () => {
@@ -89,5 +91,41 @@ describe("RoutingPage", () => {
     expect(screen.getByText("25%")).toBeInTheDocument();
     expect(screen.getByText(/自动翻译 \/v1\/responses/)).toBeInTheDocument();
     expect(screen.getByText("Half-Open")).toBeInTheDocument();
+  });
+
+  it("shows error feedback for toggle model, delete route, and reset circuit failures", async () => {
+    vi.spyOn(adminApi, "updateModel").mockRejectedValue(
+      new ApiClientError(500, "internal_error", "更新模型状态失败"),
+    );
+    vi.spyOn(adminApi, "deleteRoute").mockRejectedValue(
+      new ApiClientError(409, "conflict", "删除 Route 被拒绝"),
+    );
+    vi.spyOn(adminApi, "resetChannelCircuit").mockRejectedValue(
+      new ApiClientError(502, "redis_error", "Redis 广播重置失败"),
+    );
+
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <RoutingPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "禁用 Model" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("更新模型状态失败"));
+
+    const deleteButtons = screen.getAllByRole("button", { name: "删除" });
+    await user.click(deleteButtons[0]);
+    await user.click(await screen.findByRole("button", { name: "确认删除" }));
+    expect(await screen.findByText("删除 Route 被拒绝")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+
+    await user.click(screen.getByRole("button", { name: /Channel 基础设施/ }));
+    const resetButtons = await screen.findAllByRole("button", { name: "重置熔断" });
+    await user.click(resetButtons[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Redis 广播重置失败");
   });
 });
