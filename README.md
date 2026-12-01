@@ -2,7 +2,7 @@
 
 高并发多租户 AI 网关与全栈管理控制台（前后端分离：`backend/` + `frontend/`）。
 
-> **当前阶段说明**：本项目当前处于**架构设计与文档规范落地阶段**（v1.0 设计已定稿，源码将在文档评审完成后按目录规范逐步实现）。
+> **当前阶段说明**：已完成**第 1 阶段（Step 1A + Step 1B）**——Go 后端基础底座、SQL 迁移、`frontend/` React + Vite 骨架与 Docker PG 17 / Redis 7 本地编排均已验证通过；下一步进入第 2 阶段（HTTP/SSE 接入层与双协议适配）。实时模块状态与本地启动速查见 [docs/STATUS.md](docs/STATUS.md)。
 > 注：仓库目录沿用 `Go-AI-MCP-Gateway` 命名，但经架构收敛后，**v1.0 聚焦新版/旧版 OpenAI 双协议网关与全栈控制台**，MCP 工具网关演进规划见 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 核心定位与特性
@@ -14,13 +14,15 @@
 - **精致前后端分离控制台**：`frontend/` 基于 React + TypeScript + Vite 构建单管理员控制面（监控总览、租户与 Virtual Key、模型与渠道路由、消费账本、双协议 SSE Playground），支持分离容器部署或单二进制内嵌演示。
 - **标准可观测与可复现基准**：暴露锁定版本的 OpenTelemetry GenAI 标准指标（`/metrics`），在 `bench/` 中提供确定性双协议 SSE Mock 上游与等价 Python FastAPI 异步对照服务。
 
-## 规划仓库结构
+## 当前仓库结构
 
 ```text
 Go-AI-MCP-Gateway/
 ├── AGENTS.md                 # AI 编码 Agent 与开发者开工必读规则
 ├── GLOSSARY.md               # 统一领域语言词典（纯业务语义）
-├── docs/                     # 系统全景架构、子系统运行语义、接口契约与 ADR
+├── Makefile                  # 后端测试/迁移、Docker 基础设施与前端统一命令
+├── docs/                     # 系统全景架构、状态看板、子系统运行语义与 ADR
+│   ├── STATUS.md             # 项目实时进度看板、模块状态与本地运行速查
 │   ├── architecture.md
 │   ├── frontend-design.md
 │   ├── roadmap.md
@@ -28,14 +30,14 @@ Go-AI-MCP-Gateway/
 │   └── subsystems/           # 准入账本、路由流控、数据模型、可观测与压测规范
 ├── .agents/notes/            # 代码装不下的工程踩坑与底层细节备忘
 ├── backend/                  # Go 1.27+ 控制面与数据面后端 (Gin + net/http)
-├── frontend/                 # React + TypeScript + Vite 管理控制台（UI 细节待后续专项设计）
-├── deploy/                   # Docker Compose 前后端分离编排与 Nginx 配置
-└── bench/                    # 确定性 SSE Mock 上游、FastAPI 基线对照与压测脚本
+├── frontend/                 # React + TypeScript + Vite 管理控制台（骨架就绪，UI 细节第 5 周细化）
+├── deploy/                   # Docker Compose 编排（PG 17 + Redis 7 已就绪，生产编排后续补齐）
+└── bench/                    # [规划中] 确定性 SSE Mock 上游、FastAPI 基线对照与压测脚本
 ```
 
 ## 文档导航
 
-1. **开工必读**：[AGENTS.md](AGENTS.md) · [GLOSSARY.md](GLOSSARY.md)
+1. **开工必读**：[AGENTS.md](AGENTS.md) · [GLOSSARY.md](GLOSSARY.md) · [项目当前状态 (STATUS.md)](docs/STATUS.md)
 2. **系统全景**：[架构全景与模块边界](docs/architecture.md) · [前端设计与 UI 预留区](docs/frontend-design.md) · [演进路线图](docs/roadmap.md)
 3. **子系统语义**：
    - [Token 准入控制与异步账本](docs/subsystems/admission-and-ledger.md)

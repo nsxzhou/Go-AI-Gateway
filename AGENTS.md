@@ -32,6 +32,7 @@
 - **凭证存储与隐私保护铁律**：`Virtual Key` 只存 SHA-256 哈希并用常量时间比对；`Channel` 上游密钥以 AES-256-GCM 加密存库；Prompt 原文与响应正文默认不写日志、不落数据库（见 [docs/subsystems/data-model-and-api.md](docs/subsystems/data-model-and-api.md) 与 [.agents/notes/otel-genai-conventions-and-security.md](.agents/notes/otel-genai-conventions-and-security.md)）。
 - **OpenTelemetry GenAI 指标命名与单位以秒（`s`）为准**：严格遵循锁定版本的 `gen_ai.server.time_to_first_token` 等标准名称，严禁混用毫秒单位上报（见 [docs/subsystems/observability-and-benchmark.md](docs/subsystems/observability-and-benchmark.md) 与 [.agents/notes/otel-genai-conventions-and-security.md](.agents/notes/otel-genai-conventions-and-security.md)）。
 
-## 7. 测试与验证门禁
+## 7. 测试、文档同步与验证门禁
 - **所有 Go 测试必须通过并发竞态检测**：提交或验收前运行 `go test -race ./...`；`miniredis` 单测必须使用 `SetTime` / `FastForward` 验证租约过期，并辅以真实 Redis 7 集成验证（见 [.agents/notes/redis-lua-and-miniredis-gotchas.md](.agents/notes/redis-lua-and-miniredis-gotchas.md)）。
 - **性能宣称必须出自同机可复现基线**：所有延迟与内存数据均需通过 `bench/` 确定性 Mock 与对照脚本实测得出，严禁引用他厂自测数字充当本项目基准（见 [docs/subsystems/observability-and-benchmark.md](docs/subsystems/observability-and-benchmark.md)）。
+- **阶段收尾同步更新项目进度文档**：每完成一个阶段（Step）或变更模块完成状态时，必须同步刷新 [docs/STATUS.md](docs/STATUS.md)、[docs/roadmap.md](docs/roadmap.md) 状态列与 [README.md](README.md) 当前阶段说明，确保新开会话无需仅靠 Git 历史反推现状。
