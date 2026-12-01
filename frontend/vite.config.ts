@@ -20,6 +20,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      // Lazy-loaded dashboard ECharts chunk (echarts/core + bar/line/canvas) is ~533 kB (~180 kB gzip).
+      chunkSizeWarningLimit: 600,
+    },
     server: {
       port: 5173,
       strictPort: true,
