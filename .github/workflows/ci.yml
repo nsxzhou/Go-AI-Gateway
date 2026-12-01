@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: gateway
+          POSTGRES_DB: gateway_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U gateway -d gateway_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Go vet
+        run: make vet
+
+      - name: Go test with race detector and PG17/Redis7 integration
+        env:
+          GATEWAY_TEST_POSTGRES_DSN: postgres://gateway:gateway@127.0.0.1:5432/gateway_test?sslmode=disable
+          GATEWAY_TEST_REDIS_ADDR: 127.0.0.1:6379
+        run: make test-race
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Lint and typecheck
+        run: make frontend-lint
+
+      - name: Run unit tests
+        run: make frontend-test
+
+      - name: Build bundle
+        run: make frontend-build
+
+  build-and-bench-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install frontend dependencies and build single binary
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          make build-single
+          test -x backend/bin/gateway-single
+          test ! -d backend/internal/webui/dist
+
+      - name: Vet and test bench Go module
+        run: cd bench && go vet ./... && go test -race -count=1 ./...
+
+      - name: Verify FastAPI baseline syntax
+        run: python3 -m py_compile bench/baseline-fastapi/app.py
