@@ -17,12 +17,12 @@ _Avoid_: API Key, Token, Secret, App Key
 _Avoid_: Balance, Credit, Allowance, Limit
 
 **Reservation**:
-单次推理请求在进入上游前从 **Tenant** 的 **Quota** 中临时锁定的预期最大消耗额度，具备有限生命周期，未及时结算时自动失效释放。
-_Avoid_: Quota Lock, Lease, Hold, Pre-deduction
+单次推理请求在进入上游前从 **Tenant** 的 **Quota** 中临时锁定的预期最大消耗额度，具备有限生命周期，未及时结算时自动失效释放（在准入协议与分布式状态中对应短期租约句柄 `Lease`）。
+_Avoid_: Quota Lock, Hold, Pre-deduction
 
 **Settlement**:
-推理响应完成后依据实际消耗将 **Reservation** 核销并退还多扣 **Quota** 差额的终结动作，同时产生一条 **Ledger Entry**。
-_Avoid_: Reconciliation, Commit, Post-deduction, Finalize
+推理响应完成后依据实际消耗将 **Reservation** 核销并退还多扣 **Quota** 差额的终结动作（在准入协议中对应核销操作 `Commit`），同时产生一条 **Ledger Entry**。
+_Avoid_: Reconciliation, Post-deduction, Finalize
 
 **Model**:
 调用方请求时指定的逻辑模型标识，通过一组 **Route** 关联到多个候选 **Channel**。
