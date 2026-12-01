@@ -1,0 +1,501 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+)
+
+type stubResolver struct {
+	models  map[string]domain.Model
+	targets map[uuid.UUID][]UpstreamTarget
+}
+
+func (r *stubResolver) ResolveModel(_ context.Context, modelName string) (domain.Model, bool) {
+	m, ok := r.models[modelName]
+	return m, ok
+}
+
+func (r *stubResolver) PlanTargets(_ context.Context, model domain.Model, endpoint string) ([]UpstreamTarget, error) {
+	var out []UpstreamTarget
+	for _, t := range r.targets[model.ID] {
+		ch := domain.Channel{ProtocolMode: t.ProtocolMode}
+		if ch.CanServeEndpoint(endpoint) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (r *stubResolver) ListAllowedModels(_ context.Context, vk domain.VirtualKey) []domain.Model {
+	var out []domain.Model
+	for _, m := range r.models {
+		if m.Enabled && vk.AllowsModel(m.Name) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+type recordingLedger struct {
+	mu      sync.Mutex
+	entries []domain.LedgerEntry
+}
+
+func (l *recordingLedger) Record(_ context.Context, entry domain.LedgerEntry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, entry)
+}
+
+func (l *recordingLedger) Entries() []domain.LedgerEntry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]domain.LedgerEntry, len(l.entries))
+	copy(out, l.entries)
+	return out
+}
+
+func testIdent() (domain.Tenant, domain.VirtualKey) {
+	tid := uuid.New()
+	return domain.Tenant{
+			ID:                     tid,
+			Name:                   "acme",
+			MaxSingleRequestTokens: 4096,
+			Status:                 domain.TenantStatusActive,
+		}, domain.VirtualKey{
+			ID:            uuid.New(),
+			TenantID:      tid,
+			Name:          "key-1",
+			AllowedModels: []string{"gpt-4o"},
+			Status:        domain.VirtualKeyStatusActive,
+		}
+}
+
+func TestClassifyRetryableStatus(t *testing.T) {
+	for _, code := range []int{400, 401, 403, 404, 422} {
+		if IsRetryableUpstreamStatus(code) {
+			t.Fatalf("status %d must not be retryable", code)
+		}
+	}
+	for _, code := range []int{429, 500, 502, 503, 504} {
+		if !IsRetryableUpstreamStatus(code) {
+			t.Fatalf("status %d must be retryable pre-first-byte", code)
+		}
+	}
+}
+
+func TestParseStatelessResponsesAndHybridPassthrough(t *testing.T) {
+	for _, bad := range []string{
+		`{"model":"gpt-4o","previous_response_id":"resp_123","input":"hi"}`,
+		`{"model":"gpt-4o","store":true,"input":"hi"}`,
+	} {
+		if _, err := ParseInboundRequest(domain.EndpointResponses, strings.NewReader(bad), 1<<20, 4096); err == nil {
+			t.Fatalf("expected 400 error for stateful body %s", bad)
+		}
+	}
+
+	reqBody := `{"model":"gpt-4o","stream":true,"reasoning_effort":"high","seed":42,"metadata":{"a":"b"},"messages":[{"role":"user","content":"hi"}]}`
+	parsed, err := ParseInboundRequest(domain.EndpointChatCompletions, strings.NewReader(reqBody), 1<<20, 4096)
+	if err != nil {
+		t.Fatalf("ParseInboundRequest failed: %v", err)
+	}
+	if parsed.MaxOutputTokens != 4096 {
+		t.Fatalf("default MaxOutputTokens = %d, want 4096", parsed.MaxOutputTokens)
+	}
+
+	out, translated, err := parsed.BuildUpstreamPayload(UpstreamTarget{
+		ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+		UpstreamModel: "gpt-4o-2024-11-20",
+	})
+	if err != nil || translated {
+		t.Fatalf("BuildUpstreamPayload failed: translated=%v err=%v", translated, err)
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(out, &decoded); err != nil {
+		t.Fatalf("unmarshal output failed: %v", err)
+	}
+	if decoded["model"] != "gpt-4o-2024-11-20" {
+		t.Fatalf("model = %v, want mapped upstream model", decoded["model"])
+	}
+	if decoded["reasoning_effort"] != "high" || decoded["seed"] != float64(42) {
+		t.Fatalf("passthrough lost extension fields: %v", decoded)
+	}
+	so, _ := decoded["stream_options"].(map[string]any)
+	if so == nil || so["include_usage"] != true {
+		t.Fatalf("expected stream_options.include_usage=true, got %v", decoded["stream_options"])
+	}
+}
+
+func TestResponsesFallbackRejectsHostedTools(t *testing.T) {
+	body := `{"model":"gpt-4o","input":"search web","tools":[{"type":"web_search_preview"}]}`
+	parsed, err := ParseInboundRequest(domain.EndpointResponses, strings.NewReader(body), 1<<20, 4096)
+	if err != nil {
+		t.Fatalf("ParseInboundRequest failed: %v", err)
+	}
+	_, _, err = parsed.BuildUpstreamPayload(UpstreamTarget{
+		ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+		UpstreamModel: "gpt-4o",
+	})
+	if err == nil {
+		t.Fatal("expected error rejecting hosted tool on chat_completions_only channel")
+	}
+	gwErr := err.(*GatewayError)
+	if gwErr.HTTPStatus != http.StatusBadRequest || gwErr.Code != ErrCodeUnsupportedTool {
+		t.Fatalf("unexpected error: %+v", gwErr)
+	}
+}
+
+func TestResponsesToChatFallbackStreamAndNonStream(t *testing.T) {
+	var seenUpstream map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Fatalf("unexpected upstream path %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer sk-upstream-123" {
+			t.Fatalf("missing upstream auth header: %q", r.Header.Get("Authorization"))
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &seenUpstream)
+
+		if stream, _ := seenUpstream["stream"].(bool); !stream {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{
+				"id":"chatcmpl-1",
+				"created":1700000000,
+				"model":"gpt-4o-upstream",
+				"choices":[{"index":0,"message":{"role":"assistant","content":"{\"ok\":true}","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{\"id\":1}"}}]},"finish_reason":"tool_calls"}],
+				"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}
+			}`)
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		chunks := []string{
+			`data: {"id":"c1","created":1700000000,"model":"gpt-4o-upstream","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello "}}]}`,
+			`data: {"id":"c1","created":1700000000,"model":"gpt-4o-upstream","choices":[{"index":0,"delta":{"content":"world"}}]}`,
+			`data: {"id":"c1","created":1700000000,"model":"gpt-4o-upstream","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"ping","arguments":"{\"x\":"}}]}}]}`,
+			`data: {"id":"c1","created":1700000000,"model":"gpt-4o-upstream","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}]}`,
+			`data: {"id":"c1","created":1700000000,"model":"gpt-4o-upstream","choices":[],"usage":{"prompt_tokens":15,"completion_tokens":7,"total_tokens":22}}`,
+			`data: [DONE]`,
+		}
+		for _, c := range chunks {
+			_, _ = io.WriteString(w, c+"\n\n")
+			flusher.Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	modelID := uuid.New()
+	channelID := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{
+			"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true},
+		},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {{
+				Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: channelID, Weight: 100, Enabled: true},
+				ChannelID:     channelID,
+				ChannelName:   "compat-chat",
+				BaseURL:       upstream.URL,
+				ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+				UpstreamModel: "gpt-4o-upstream",
+				APIKey:        "sk-upstream-123",
+			}},
+		},
+	}
+
+	ledger := &recordingLedger{}
+	svc, err := NewService(resolver, nil, ledger, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	tenant, vk := testIdent()
+
+	// 1. Non-streaming Responses -> Chat translation
+	reqBody := `{
+		"model":"gpt-4o",
+		"instructions":"be concise",
+		"input":[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
+			{"type":"function_call","call_id":"call_0","name":"prev","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_0","output":{"status":"ok"}}
+		],
+		"tools":[{"type":"function","name":"lookup","description":"d","parameters":{"type":"object"}}],
+		"tool_choice":{"type":"function","name":"lookup"},
+		"text":{"format":{"type":"json_object"}},
+		"max_output_tokens":256,
+		"stream":false
+	}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointResponses, strings.NewReader(reqBody))
+	meta := svc.HandleInference(rec, req, domain.EndpointResponses, "req-nonstream", tenant, vk)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("non-stream status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if meta.TotalTokens != 20 || meta.UsageEstimated {
+		t.Fatalf("unexpected usage meta: %+v", meta)
+	}
+	var respJSON map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &respJSON); err != nil {
+		t.Fatalf("invalid responses JSON: %v", err)
+	}
+	if respJSON["object"] != "response" || respJSON["status"] != "completed" {
+		t.Fatalf("unexpected responses envelope: %v", respJSON)
+	}
+
+	// 2. Streaming Responses -> Chat translation
+	streamBody := `{"model":"gpt-4o","input":"hello","stream":true}`
+	recStream := httptest.NewRecorder()
+	reqStream := httptest.NewRequest(http.MethodPost, domain.EndpointResponses, strings.NewReader(streamBody))
+	metaStream := svc.HandleInference(recStream, reqStream, domain.EndpointResponses, "req-stream", tenant, vk)
+	if recStream.Code != http.StatusOK {
+		t.Fatalf("stream status = %d, body = %s", recStream.Code, recStream.Body.String())
+	}
+	if metaStream.TotalTokens != 22 || metaStream.UsageEstimated {
+		t.Fatalf("unexpected stream usage meta: %+v", metaStream)
+	}
+	sseText := recStream.Body.String()
+	for _, want := range []string{
+		"event: response.created",
+		"event: response.in_progress",
+		"event: response.output_item.added",
+		"event: response.output_text.delta",
+		"event: response.function_call_arguments.delta",
+		"event: response.completed",
+		`"total_tokens":22`,
+	} {
+		if !strings.Contains(sseText, want) {
+			t.Fatalf("translated SSE missing %q:\n%s", want, sseText)
+		}
+	}
+	if strings.Contains(sseText, "data: [DONE]") {
+		t.Fatalf("Responses stream must not emit Chat [DONE] sentinel:\n%s", sseText)
+	}
+}
+
+func TestChatStreamUsageFallbackEstimationAndHeartbeat(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		// Emit first chunk, pause > HeartbeatInterval (20ms), emit second chunk without usage, then [DONE].
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n")
+		flusher.Flush()
+		time.Sleep(45 * time.Millisecond)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"world\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	modelID := uuid.New()
+	channelID := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{
+			"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true},
+		},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {{
+				Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: channelID, Weight: 100, Enabled: true},
+				ChannelID:     channelID,
+				BaseURL:       upstream.URL + "/v1",
+				ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+				UpstreamModel: "gpt-4o",
+				APIKey:        "sk-test",
+			}},
+		},
+	}
+
+	relayCfg := config.Default().Relay
+	relayCfg.HeartbeatInterval = 20 * time.Millisecond
+	relayCfg.FirstByteTimeout = time.Second
+	relayCfg.UpstreamIdleTimeout = time.Second
+
+	ledger := &recordingLedger{}
+	svc, _ := NewService(resolver, nil, ledger, relayCfg, config.Default().Server, config.Default().Admission, nil)
+	tenant, vk := testIdent()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	meta := svc.HandleInference(rec, req, domain.EndpointChatCompletions, "req-hb", tenant, vk)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !meta.UsageEstimated || meta.OutputTokens <= 0 || meta.InputTokens <= 0 {
+		t.Fatalf("expected heuristic fallback usage_estimated=true, got %+v", meta)
+	}
+	if !strings.Contains(rec.Body.String(), ": ping\n\n") {
+		t.Fatalf("expected : ping heartbeat in stream body:\n%s", rec.Body.String())
+	}
+}
+
+func TestDrainPreFirstByteAndPostFirstByteBoundaries(t *testing.T) {
+	firstChunkSent := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "slowhead") || r.Header.Get("X-Mode") == "pre" {
+			// Stall before sending any SSE data.
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"part1\"}}]}\n\n")
+		flusher.Flush()
+		close(firstChunkSent)
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+
+	modelID := uuid.New()
+	channelID := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{
+			"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true},
+		},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {{
+				Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: channelID, Weight: 100, Enabled: true},
+				ChannelID:     channelID,
+				BaseURL:       upstream.URL,
+				ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+				UpstreamModel: "gpt-4o",
+				APIKey:        "sk-test",
+			}},
+		},
+	}
+
+	tenant, vk := testIdent()
+
+	// Case 1: drainCh closes BEFORE upstream first byte -> HTTP 503 JSON, no SSE bytes.
+	drainPre := make(chan struct{})
+	svcPre, _ := NewService(resolver, nil, nil, config.Default().Relay, config.Default().Server, config.Default().Admission,
+		func(context.Context) <-chan struct{} { return drainPre })
+	reqPre := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	reqPre.Header.Set("X-Mode", "pre")
+	recPre := httptest.NewRecorder()
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		close(drainPre)
+	}()
+	// Force pre-first-byte path by having upstream write 200 headers but wait before first data event:
+	upstreamStallAfterHead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstreamStallAfterHead.Close()
+	resolver.targets[modelID][0].BaseURL = upstreamStallAfterHead.URL
+
+	metaPre := svcPre.HandleInference(recPre, reqPre, domain.EndpointChatCompletions, "req-pre", tenant, vk)
+	if recPre.Code != http.StatusServiceUnavailable || metaPre.ErrorCode != ErrCodeServerDraining {
+		t.Fatalf("expected 503 server_draining pre-first-byte, got code=%d meta=%+v body=%s", recPre.Code, metaPre, recPre.Body.String())
+	}
+
+	// Case 2: drainCh closes AFTER first byte -> in-band server_draining frame + [DONE].
+	resolver.targets[modelID][0].BaseURL = upstream.URL
+	drainPost := make(chan struct{})
+	svcPost, _ := NewService(resolver, nil, nil, config.Default().Relay, config.Default().Server, config.Default().Admission,
+		func(context.Context) <-chan struct{} { return drainPost })
+	recPost := httptest.NewRecorder()
+	reqPost := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions, strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	go func() {
+		<-firstChunkSent
+		time.Sleep(10 * time.Millisecond)
+		close(drainPost)
+	}()
+	metaPost := svcPost.HandleInference(recPost, reqPost, domain.EndpointChatCompletions, "req-post", tenant, vk)
+	if recPost.Code != http.StatusOK || metaPost.ErrorCode != ErrCodeServerDraining {
+		t.Fatalf("expected 200 + in-band server_draining, got code=%d meta=%+v", recPost.Code, metaPost)
+	}
+	bodyPost := recPost.Body.String()
+	if !strings.Contains(bodyPost, `"code":"server_draining"`) || !strings.Contains(bodyPost, "data: [DONE]") {
+		t.Fatalf("missing in-band server_draining frame:\n%s", bodyPost)
+	}
+}
+
+func TestHandleModelsFilteredByWhitelist(t *testing.T) {
+	resolver := &stubResolver{
+		models: map[string]domain.Model{
+			"gpt-4o":       {ID: uuid.New(), Name: "gpt-4o", Enabled: true},
+			"gpt-4o-mini":  {ID: uuid.New(), Name: "gpt-4o-mini", Enabled: true},
+			"disabled-mod": {ID: uuid.New(), Name: "disabled-mod", Enabled: false},
+		},
+	}
+	svc, _ := NewService(resolver, nil, nil, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	_, vk := testIdent() // AllowedModels: ["gpt-4o"]
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	svc.HandleModels(rec, req, vk)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"gpt-4o"`) || strings.Contains(rec.Body.String(), `"gpt-4o-mini"`) {
+		t.Fatalf("unexpected models list: %s", rec.Body.String())
+	}
+}
+
+func TestChatPassthroughPreservesFieldsAndUsageChunk(t *testing.T) {
+	var seenUpstream map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &seenUpstream)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"id\":\"1\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3,\"total_tokens\":8}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	modelID := uuid.New()
+	channelID := uuid.New()
+	resolver := &stubResolver{
+		models: map[string]domain.Model{"gpt-4o": {ID: modelID, Name: "gpt-4o", Enabled: true}},
+		targets: map[uuid.UUID][]UpstreamTarget{
+			modelID: {{
+				Route:         domain.Route{ID: uuid.New(), ModelID: modelID, ChannelID: channelID, Weight: 100, Enabled: true},
+				ChannelID:     channelID,
+				BaseURL:       upstream.URL,
+				ProtocolMode:  domain.ProtocolDual,
+				UpstreamModel: "gpt-4o-mapped",
+				APIKey:        "sk-1",
+			}},
+		},
+	}
+
+	svc, _ := NewService(resolver, nil, nil, config.Default().Relay, config.Default().Server, config.Default().Admission, nil)
+	tenant, vk := testIdent()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, domain.EndpointChatCompletions,
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"reasoning_effort":"medium","seed":7,"messages":[{"role":"user","content":"hi"}]}`))
+	meta := svc.HandleInference(rec, req, domain.EndpointChatCompletions, "req-pass", tenant, vk)
+
+	if rec.Code != http.StatusOK || meta.TotalTokens != 8 || meta.UsageEstimated {
+		t.Fatalf("unexpected passthrough result: code=%d meta=%+v", rec.Code, meta)
+	}
+	if seenUpstream["reasoning_effort"] != "medium" || seenUpstream["seed"] != float64(7) || seenUpstream["model"] != "gpt-4o-mapped" {
+		t.Fatalf("upstream did not receive expected passthrough fields: %v", seenUpstream)
+	}
+	// Verify the final usage chunk is passed through to the client (per Q6=A).
+	if !strings.Contains(rec.Body.String(), `"total_tokens":8`) {
+		t.Fatalf("expected usage chunk passed through to client:\n%s", rec.Body.String())
+	}
+}
