@@ -1,9 +1,10 @@
-.PHONY: tidy vet test test-race migrate-up migrate-down migrate-status infra-up infra-down infra-ps frontend-install frontend-dev frontend-lint frontend-build
+.PHONY: tidy vet test test-race migrate-up migrate-down migrate-status gateway-run infra-up infra-down infra-ps frontend-install frontend-dev frontend-lint frontend-build
 
 BACKEND_DIR := backend
 FRONTEND_DIR := frontend
 COMPOSE_FILE := deploy/docker-compose.yml
 MIGRATE_CMD := go run ./cmd/migrate
+GATEWAY_CMD := go run ./cmd/gateway
 
 ifneq (,$(wildcard .env))
 include .env
@@ -30,6 +31,9 @@ migrate-down:
 
 migrate-status:
 	cd $(BACKEND_DIR) && $(MIGRATE_CMD) -action=status
+
+gateway-run:
+	cd $(BACKEND_DIR) && $(GATEWAY_CMD)
 
 infra-up:
 	docker compose -f $(COMPOSE_FILE) up -d --wait
