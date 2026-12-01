@@ -1,4 +1,4 @@
-.PHONY: tidy vet test test-race migrate-up migrate-down migrate-status gateway-run infra-up infra-down infra-ps frontend-install frontend-dev frontend-lint frontend-build
+.PHONY: tidy vet test test-race migrate-up migrate-down migrate-status gateway-run infra-up infra-down infra-ps frontend-install frontend-dev frontend-lint frontend-test frontend-build
 
 BACKEND_DIR := backend
 FRONTEND_DIR := frontend
@@ -52,6 +52,9 @@ frontend-dev:
 
 frontend-lint:
 	pnpm --dir $(FRONTEND_DIR) lint && pnpm --dir $(FRONTEND_DIR) typecheck
+
+frontend-test:
+	pnpm --dir $(FRONTEND_DIR) test
 
 frontend-build:
 	pnpm --dir $(FRONTEND_DIR) build
