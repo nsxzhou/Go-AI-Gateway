@@ -59,7 +59,7 @@ Go-AI-MCP-Gateway/
 │   ├── architecture.md
 │   ├── frontend-design.md            # 前端架构与 UI 设计预留区
 │   ├── roadmap.md                    # v1.0 里程碑与 v2.0 规划
-│   ├── adr/                          # 不可逆重大架构决策 (0001-0005)
+│   ├── adr/                          # 重大架构决策记录 (0001+)
 │   └── subsystems/                   # 准入账本 / 协议流控 / 数据模型 / 压测观测
 ├── .agents/notes/                    # 代码装不下的工程踩坑细节
 ├── backend/                          # Go 1.27+ 后端独立模块
