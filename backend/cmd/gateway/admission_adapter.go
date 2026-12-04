@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admission"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
+	"github.com/nsxzhou/go-ai-gateway/internal/admission"
+	"github.com/nsxzhou/go-ai-gateway/internal/relay"
 )
 
 // admissionAdapter bridges *admission.Controller to relay.AdmissionController

@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-gateway/internal/relay"
+	"github.com/nsxzhou/go-ai-gateway/internal/store"
 )
 
 // clusterConfigSyncer guarantees read-your-writes snapshot reload on the mutating node

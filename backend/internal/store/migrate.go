@@ -10,7 +10,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/migrations"
+	"github.com/nsxzhou/go-ai-gateway/migrations"
 )
 
 func openMigrationProvider(ctx context.Context, dsn string) (*sql.DB, *goose.Provider, error) {

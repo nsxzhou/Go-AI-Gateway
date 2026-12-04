@@ -1,4 +1,4 @@
-module github.com/nsxzhou/go-ai-mcp-gateway
+module github.com/nsxzhou/go-ai-gateway
 
 go 1.27.4
 

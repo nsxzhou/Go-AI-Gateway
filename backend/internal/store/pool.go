@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
 )
 
 // NewPostgresPool creates a configured pgxpool.Pool and verifies connectivity with Ping.

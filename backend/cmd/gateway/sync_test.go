@@ -17,15 +17,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admin"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admission"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/auth"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/ledger"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/server"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-gateway/internal/admin"
+	"github.com/nsxzhou/go-ai-gateway/internal/admission"
+	"github.com/nsxzhou/go-ai-gateway/internal/auth"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/ledger"
+	"github.com/nsxzhou/go-ai-gateway/internal/relay"
+	"github.com/nsxzhou/go-ai-gateway/internal/server"
+	"github.com/nsxzhou/go-ai-gateway/internal/store"
 )
 
 func TestClusterConfigSyncerResetsCircuitAndHandlesRedisDownGracefully(t *testing.T) {

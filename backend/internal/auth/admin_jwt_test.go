@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 )
 
 func TestAdminSessionManagerIssueVerifyAndSecurityGuards(t *testing.T) {

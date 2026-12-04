@@ -10,13 +10,13 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 )
 
 const (
 	// AdminSessionCookieName is the HttpOnly cookie carrying the signed Admin JWT.
 	AdminSessionCookieName = "gw_admin_token"
-	adminJWTIssuer         = "go-ai-mcp-gateway"
+	adminJWTIssuer         = "go-ai-gateway"
 )
 
 var (

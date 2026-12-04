@@ -8,12 +8,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/admin"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/auth"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/webui"
+	"github.com/nsxzhou/go-ai-gateway/internal/admin"
+	"github.com/nsxzhou/go-ai-gateway/internal/auth"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/relay"
+	"github.com/nsxzhou/go-ai-gateway/internal/webui"
 )
 
 // RouterDeps bundles dependencies required to assemble the HTTP server router.

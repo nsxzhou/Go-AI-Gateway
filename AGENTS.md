@@ -4,7 +4,7 @@
 
 ## 1. 项目定位与目录边界
 - **v1.0 只聚焦无状态 OpenAI 双协议 AI 网关与前后端控制台**：不实现 MCP 工具网关、Anthropic/华为 MaaS 适配、精确 Hash 缓存或 OAuth 2.1 RS（见 [docs/roadmap.md](docs/roadmap.md) 与 [ADR-0002](docs/adr/0002-defer-mcp-to-v2-focus-openai-gateway.md)）。
-- **保持 `backend/` 与 `frontend/` 前后端源码物理分离**：Go 代码全部位于 `backend/`（`go.mod` 模块路径 `github.com/nsxzhou/go-ai-mcp-gateway`），React + TS + Vite 代码全部位于 `frontend/`（见 [docs/architecture.md](docs/architecture.md) 与 [docs/frontend-design.md](docs/frontend-design.md)）。
+- **保持 `backend/` 与 `frontend/` 前后端源码物理分离**：Go 代码全部位于 `backend/`（`go.mod` 模块路径 `github.com/nsxzhou/go-ai-gateway`），React + TS + Vite 代码全部位于 `frontend/`（见 [docs/architecture.md](docs/architecture.md) 与 [docs/frontend-design.md](docs/frontend-design.md)）。
 
 ## 2. 领域语言一致性
 - **严格使用标准领域词汇**：代码命名、接口字段、注释与文档必须遵循 [GLOSSARY.md](GLOSSARY.md)，禁止混用 `Tenant` / `Virtual Key` / `Quota` / `Reservation` / `Settlement` / `Model` / `Channel` / `Route` / `Ledger Entry` 及各自 `_Avoid_` 同义词。

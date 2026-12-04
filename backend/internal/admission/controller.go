@@ -13,8 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 )
 
 const (

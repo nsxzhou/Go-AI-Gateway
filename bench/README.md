@@ -1,6 +1,6 @@
 # 可复现对照压测套件 (`bench/`)
 
-本目录用于在**同机同等 Docker 容器资源配额**（`2.0 vCPU` / `512 MiB RAM`）下，对比 **Go-AI-MCP-Gateway** 与等价异步 Python **FastAPI** 对照网关的数据面性能、内存占用及长连接可靠性。
+本目录用于在**同机同等 Docker 容器资源配额**（`2.0 vCPU` / `512 MiB RAM`）下，对比 **Go-AI-Gateway** 与等价异步 Python **FastAPI** 对照网关的数据面性能、内存占用及长连接可靠性。
 
 ## 目录结构
 

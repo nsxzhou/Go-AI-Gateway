@@ -6,9 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/relay"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/relay"
+	"github.com/nsxzhou/go-ai-gateway/internal/store"
 )
 
 // Repository abstracts control-plane PostgreSQL persistence for Handler testability.

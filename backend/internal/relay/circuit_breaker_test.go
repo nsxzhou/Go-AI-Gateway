@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
 )
 
 func TestCircuitBreakerConsecutiveFailureLifecycle(t *testing.T) {

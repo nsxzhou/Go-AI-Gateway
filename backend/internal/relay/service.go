@@ -17,8 +17,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 )
 
 // DrainChanFunc extracts the read-only graceful drain signal channel from a request context.

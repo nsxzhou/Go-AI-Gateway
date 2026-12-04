@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 )
 
 // UpstreamTarget represents one resolved Route + Channel destination for an outbound request.

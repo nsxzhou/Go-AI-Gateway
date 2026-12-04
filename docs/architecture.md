@@ -1,6 +1,6 @@
 # 系统架构全景
 
-本文描述 **Go-AI-MCP-Gateway (v1.0)** 的整体架构拓扑、模块依赖边界、控制面与数据面分离策略以及前后端分离目录蓝图。所有领域概念以 [GLOSSARY.md](../GLOSSARY.md) 为准。
+本文描述 **Go-AI-Gateway (v1.0)** 的整体架构拓扑、模块依赖边界、控制面与数据面分离策略以及前后端分离目录蓝图。所有领域概念以 [GLOSSARY.md](../GLOSSARY.md) 为准。
 
 ---
 
@@ -50,7 +50,7 @@ flowchart LR
 项目采用主流前后端分离目录布局，源码物理边界清晰，同时支持分离容器部署与单二进制打包演示：
 
 ```text
-Go-AI-MCP-Gateway/
+Go-AI-Gateway/
 ├── AGENTS.md                         # 编码 Agent 开工必读铁律
 ├── GLOSSARY.md                       # 统一领域词典
 ├── README.md                         # 仓库概览与导航
@@ -63,7 +63,7 @@ Go-AI-MCP-Gateway/
 │   └── subsystems/                   # 准入账本 / 协议流控 / 数据模型 / 压测观测
 ├── .agents/notes/                    # 代码装不下的工程踩坑细节
 ├── backend/                          # Go 1.27+ 后端独立模块
-│   ├── go.mod                        # module github.com/nsxzhou/go-ai-mcp-gateway
+│   ├── go.mod                        # module github.com/nsxzhou/go-ai-gateway
 │   ├── cmd/gateway/main.go           # 配置加载、依赖装配与分级优雅停机编排
 │   ├── migrations/                   # PostgreSQL SQL 增量迁移脚本
 │   └── internal/

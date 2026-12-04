@@ -18,10 +18,10 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/semconv/v1.37.0/genaiconv"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
 )
 
-const meterName = "github.com/nsxzhou/go-ai-mcp-gateway/internal/telemetry"
+const meterName = "github.com/nsxzhou/go-ai-gateway/internal/telemetry"
 
 var (
 	latencyBucketsSeconds = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 10, 30, 60}

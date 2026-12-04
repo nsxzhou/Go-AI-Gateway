@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/store"
 )
 
 var (

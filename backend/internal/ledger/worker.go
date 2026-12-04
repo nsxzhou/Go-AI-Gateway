@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 )
 
 const (

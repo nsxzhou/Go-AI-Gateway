@@ -12,3 +12,7 @@ status: accepted
 ## Consequences
 - v1.0 数据模型（`Virtual Key`、`Route`）暂不引入 `allowed_mcp_tools` 与 MCP 注册表，待 v2.0 按 [docs/roadmap.md](../roadmap.md) 增量扩展。
 - 仓库与 Go Module 路径沿用 `Go-AI-MCP-Gateway` 以便未来平滑合入 v2.0 能力，无需迁移仓库或另起目录。
+
+## 后续变更
+
+- 2026-12-04：仓库与 Go Module 路径更名为 `Go-AI-Gateway`（去掉 MCP），上文提到的 `Go-AI-MCP-Gateway` 均指改名前的仓库。ADR 的结论（v1.0 不做 MCP 工具网关）不变。

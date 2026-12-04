@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
 )
 
 // CircuitState represents the three-state health lifecycle of an upstream Channel.

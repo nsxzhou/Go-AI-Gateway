@@ -1,6 +1,6 @@
 # 项目演进路线图 (Roadmap)
 
-本文档规划 **Go-AI-MCP-Gateway** 的 v1.0 交付里程碑与 v2.0 扩展方向。各模块实时完成度与本地运行速查请直接查看 [STATUS.md](STATUS.md)。
+本文档规划 **Go-AI-Gateway** 的 v1.0 交付里程碑与 v2.0 扩展方向。各模块实时完成度与本地运行速查请直接查看 [STATUS.md](STATUS.md)。
 
 ---
 

@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/domain"
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/store"
+	"github.com/nsxzhou/go-ai-gateway/internal/domain"
+	"github.com/nsxzhou/go-ai-gateway/internal/store"
 )
 
 func TestSnapshotAuthenticator(t *testing.T) {

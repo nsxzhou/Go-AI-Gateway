@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nsxzhou/go-ai-mcp-gateway/internal/config"
+	"github.com/nsxzhou/go-ai-gateway/internal/config"
 )
 
 func TestProviderMetricsExpositionAndLabels(t *testing.T) {
