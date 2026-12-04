@@ -45,6 +45,19 @@ describe("RoutingPage", () => {
         created_at: "2026-12-01T00:00:00Z",
         updated_at: "2026-12-01T00:00:00Z",
       },
+      {
+        id: "c3",
+        name: "backup-relay",
+        base_url: "https://backup.example.com/v1",
+        protocol_mode: "dual",
+        api_key_mask: "sk-...3333",
+        enabled: true,
+        circuit_state: "closed",
+        consecutive_failures: 0,
+        open_until: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
     ]);
     vi.spyOn(adminApi, "listRoutes").mockResolvedValue([
       {
@@ -76,7 +89,20 @@ describe("RoutingPage", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders priority-grouped routes with computed weight shares and translation hint", async () => {
+  it("renders priority-grouped routes with weight shares, adaptation badge, and supports batch channel binding", async () => {
+    const createRouteSpy = vi.spyOn(adminApi, "createRoute").mockResolvedValue({
+      id: "r3",
+      model_id: "m1",
+      channel_id: "c3",
+      priority: 0,
+      weight: 100,
+      upstream_model: "",
+      enabled: true,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+
+    const user = userEvent.setup();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
@@ -89,19 +115,30 @@ describe("RoutingPage", () => {
     expect(await screen.findByText("Priority 0")).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText("25%")).toBeInTheDocument();
-    expect(screen.getByText(/自动翻译 \/v1\/responses/)).toBeInTheDocument();
+    expect(screen.getByText("自动适配 Responses")).toBeInTheDocument();
     expect(screen.getByText("Half-Open")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "绑定渠道" }));
+    await user.click(await screen.findByRole("button", { name: /确认绑定 \(1\)/ }));
+
+    await waitFor(() =>
+      expect(createRouteSpy).toHaveBeenCalledWith({
+        model_id: "m1",
+        channel_id: "c3",
+        priority: 0,
+        weight: 100,
+        upstream_model: "",
+        enabled: true,
+      }),
+    );
   });
 
-  it("shows error feedback for toggle model, delete route, and reset circuit failures", async () => {
+  it("shows error feedback for inline model toggle and route deletion failures", async () => {
     vi.spyOn(adminApi, "updateModel").mockRejectedValue(
       new ApiClientError(500, "internal_error", "更新模型状态失败"),
     );
     vi.spyOn(adminApi, "deleteRoute").mockRejectedValue(
       new ApiClientError(409, "conflict", "删除 Route 被拒绝"),
-    );
-    vi.spyOn(adminApi, "resetChannelCircuit").mockRejectedValue(
-      new ApiClientError(502, "redis_error", "Redis 广播重置失败"),
     );
 
     const user = userEvent.setup();
@@ -114,18 +151,53 @@ describe("RoutingPage", () => {
       </QueryClientProvider>,
     );
 
-    await user.click(await screen.findByRole("button", { name: "禁用 Model" }));
+    await user.click(await screen.findByRole("switch", { name: "启用模型 gpt-4o-mini" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("更新模型状态失败"));
 
-    const deleteButtons = screen.getAllByRole("button", { name: "删除" });
+    const deleteButtons = screen.getAllByRole("button", { name: "移除" });
     await user.click(deleteButtons[0]);
-    await user.click(await screen.findByRole("button", { name: "确认删除" }));
+    await user.click(await screen.findByRole("button", { name: "确认移除" }));
     expect(await screen.findByText("删除 Route 被拒绝")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "取消" }));
+  });
 
-    await user.click(screen.getByRole("button", { name: /Channel 基础设施/ }));
-    const resetButtons = await screen.findAllByRole("button", { name: "重置熔断" });
-    await user.click(resetButtons[0]);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Redis 广播重置失败");
+  it("shows channel-specific empty state when channel_id filter has no bound models and quick-binds on click", async () => {
+    const createRouteSpy = vi.spyOn(adminApi, "createRoute").mockResolvedValue({
+      id: "r3",
+      model_id: "m1",
+      channel_id: "c3",
+      priority: 0,
+      weight: 100,
+      upstream_model: "",
+      enabled: true,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/routing?channel_id=c3"]}>
+          <RoutingPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('渠道 "backup-relay" 尚未关联逻辑模型')).toBeInTheDocument();
+    expect(screen.queryByText("Priority 0")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "绑定到 gpt-4o-mini" }));
+    await user.click(await screen.findByRole("button", { name: /确认绑定 \(1\)/ }));
+
+    await waitFor(() =>
+      expect(createRouteSpy).toHaveBeenCalledWith({
+        model_id: "m1",
+        channel_id: "c3",
+        priority: 0,
+        weight: 100,
+        upstream_model: "",
+        enabled: true,
+      }),
+    );
   });
 });

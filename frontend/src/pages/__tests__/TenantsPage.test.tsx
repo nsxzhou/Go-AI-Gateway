@@ -4,8 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as adminApi from "../../api/admin";
-import { ApiClientError } from "../../api/client";
-import type { CreatedVirtualKey, Tenant } from "../../api/types";
+import type { Tenant } from "../../api/types";
 import { TenantsPage } from "../TenantsPage";
 
 const sampleTenant: Tenant = {
@@ -38,12 +37,16 @@ describe("TenantsPage", () => {
     window.sessionStorage.clear();
     window.localStorage.clear();
     vi.spyOn(adminApi, "listTenants").mockResolvedValue([sampleTenant]);
-    vi.spyOn(adminApi, "listVirtualKeys").mockResolvedValue([]);
-    vi.spyOn(adminApi, "listModels").mockResolvedValue([
+    vi.spyOn(adminApi, "listVirtualKeys").mockResolvedValue([
       {
-        id: "22222222-2222-2222-2222-222222222222",
-        name: "gpt-4o-mini",
-        enabled: true,
+        id: "33333333-3333-3333-3333-333333333333",
+        tenant_id: sampleTenant.id,
+        name: "dev-key",
+        key_prefix: "gw-vk-ab12",
+        allowed_models: ["*"],
+        rpm_limit: 0,
+        status: "active",
+        expires_at: null,
         created_at: "2026-12-01T00:00:00Z",
         updated_at: "2026-12-01T00:00:00Z",
       },
@@ -54,7 +57,7 @@ describe("TenantsPage", () => {
     vi.restoreAllMocks();
   });
 
-  it("submits explicit null when toggling Tenant unlimited quota in PATCH update", async () => {
+  it("supports quota presets and submits explicit null when toggling unlimited quota", async () => {
     const updateSpy = vi.spyOn(adminApi, "updateTenant").mockResolvedValue({
       ...sampleTenant,
       total_quota_tokens: null,
@@ -63,12 +66,17 @@ describe("TenantsPage", () => {
 
     renderTenantsPage();
 
-    await screen.findByRole("button", { name: "配置 Tenant 配额" });
-    await user.click(screen.getByRole("button", { name: "配置 Tenant 配额" }));
+    expect(await screen.findByRole("link", { name: /1 把密钥/ })).toHaveAttribute(
+      "href",
+      `/keys?tenant_id=${sampleTenant.id}`,
+    );
 
-    const unlimitedSwitch = await screen.findByRole("switch", {
-      name: /不限长期总额度/,
-    });
+    await user.click(screen.getByRole("button", { name: "编辑配额" }));
+
+    await user.click(await screen.findByRole("button", { name: "1M" }));
+    expect(screen.getByLabelText(/长期总配额/)).toHaveValue(1000000);
+
+    const unlimitedSwitch = screen.getByRole("switch", { name: "不限长期总额度" });
     expect(unlimitedSwitch).toHaveAttribute("aria-checked", "false");
 
     await user.click(unlimitedSwitch);
@@ -86,68 +94,20 @@ describe("TenantsPage", () => {
     });
   });
 
-  it("reveals one-time secret_key once and stores Playground handoff only in sessionStorage", async () => {
-    const createdVK: CreatedVirtualKey = {
-      id: "33333333-3333-3333-3333-333333333333",
-      tenant_id: sampleTenant.id,
-      name: "dev-key",
-      key_prefix: "gw-vk-ab12",
-      allowed_models: ["*"],
-      rpm_limit: 0,
-      status: "active",
-      expires_at: null,
-      created_at: "2026-12-01T00:00:00Z",
-      updated_at: "2026-12-01T00:00:00Z",
-      secret_key: "gw-vk-secret-one-time-plaintext",
-    };
-    vi.spyOn(adminApi, "createVirtualKey").mockResolvedValue(createdVK);
+  it("toggles tenant status inline via row SwitchToggle", async () => {
+    const updateSpy = vi.spyOn(adminApi, "updateTenant").mockResolvedValue({
+      ...sampleTenant,
+      status: "disabled",
+    });
     const user = userEvent.setup();
 
     renderTenantsPage();
 
-    await screen.findByRole("button", { name: "签发 Virtual Key" });
-    await user.click(screen.getByRole("button", { name: "签发 Virtual Key" }));
+    const rowSwitch = await screen.findByRole("switch", { name: "启用租户 acme-prod" });
+    await user.click(rowSwitch);
 
-    await user.type(await screen.findByLabelText(/密钥名称/), "dev-key");
-    await user.click(screen.getByRole("button", { name: "确认签发" }));
-
-    expect(
-      await screen.findByText("gw-vk-secret-one-time-plaintext"),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /带入 Playground 测试/ }));
-
-    expect(window.sessionStorage.getItem("gw.playground.virtual_key")).toBe(
-      "gw-vk-secret-one-time-plaintext",
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith(sampleTenant.id, { status: "disabled" }),
     );
-    expect(window.localStorage.getItem("gw.playground.virtual_key")).toBeNull();
-  });
-
-  it("displays backend error inside ConfirmDialog when revoking Virtual Key fails", async () => {
-    vi.spyOn(adminApi, "listVirtualKeys").mockResolvedValue([
-      {
-        id: "33333333-3333-3333-3333-333333333333",
-        tenant_id: sampleTenant.id,
-        name: "prod-key",
-        key_prefix: "gw-vk-prod",
-        allowed_models: ["*"],
-        rpm_limit: 0,
-        status: "active",
-        expires_at: null,
-        created_at: "2026-12-01T00:00:00Z",
-        updated_at: "2026-12-01T00:00:00Z",
-      },
-    ]);
-    vi.spyOn(adminApi, "revokeVirtualKey").mockRejectedValue(
-      new ApiClientError(500, "internal_error", "数据库吊销操作超时"),
-    );
-    const user = userEvent.setup();
-
-    renderTenantsPage();
-
-    await user.click(await screen.findByRole("button", { name: "吊销" }));
-    await user.click(await screen.findByRole("button", { name: "确认吊销" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("数据库吊销操作超时");
   });
 });
