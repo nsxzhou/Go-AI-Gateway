@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
  */
 export function MarkdownMessage({ content }: { content: string }) {
   return (
-    <div className="gateway-markdown text-sm text-slate-800 leading-relaxed break-words">
+    <div className="gateway-markdown text-sm text-[var(--text-primary)] leading-relaxed break-words">
       <Markdown remarkPlugins={[remarkGfm]}>{content}</Markdown>
     </div>
   );
