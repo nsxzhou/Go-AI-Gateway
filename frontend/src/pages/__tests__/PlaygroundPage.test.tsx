@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { upsertPlaygroundKey } from "../../lib/playgroundSession";
 import { PlaygroundPage } from "../PlaygroundPage";
 
 describe("PlaygroundPage", () => {
@@ -11,7 +12,15 @@ describe("PlaygroundPage", () => {
   });
 
   it("switches to aborted state without showing network_error when stopped while waiting for first byte", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (String(input) === "/v1/models") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ object: "list", data: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => {
           reject(new DOMException("The operation was aborted.", "AbortError"));
@@ -26,7 +35,7 @@ describe("PlaygroundPage", () => {
       </MemoryRouter>,
     );
 
-    await user.type(screen.getByLabelText("Virtual Key"), "gw-vk-test");
+    await user.type(screen.getByLabelText("Virtual Key"), "gw-vk-test-12345");
     await user.type(screen.getByLabelText("Prompt 输入框"), "hello abort");
     await user.click(screen.getByRole("button", { name: "发送请求" }));
 
@@ -36,5 +45,41 @@ describe("PlaygroundPage", () => {
     expect(await screen.findByText("已中止")).toBeInTheDocument();
     expect(screen.queryByText(/network_error/)).toBeNull();
     expect(screen.getByLabelText("Prompt 输入框")).toHaveValue("hello abort");
+  });
+
+  it("loads session keyring, auto-fetches models, and toggles the collapsible inspector drawer", async () => {
+    upsertPlaygroundKey({
+      label: "dev-key",
+      keyPrefix: "gw-vk-1111",
+      secretKey: "gw-vk-1111-secret",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [{ id: "gpt-4.1-mini", object: "model", created: 0, owned_by: "gateway" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <PlaygroundPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByLabelText("会话密钥切换")).toBeInTheDocument();
+    expect(screen.queryByLabelText("System / Instructions")).toBeNull();
+
+    await waitFor(
+      () => expect(screen.getByRole("option", { name: "gpt-4.1-mini" })).toBeInTheDocument(),
+      { timeout: 2000 },
+    );
+
+    await user.click(screen.getByRole("button", { name: /参数与帧/ }));
+    expect(await screen.findByLabelText("System / Instructions")).toBeInTheDocument();
   });
 });

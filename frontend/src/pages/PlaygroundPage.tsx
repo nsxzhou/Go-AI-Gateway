@@ -1,15 +1,17 @@
-import { lazy, Suspense, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
-  Code2,
   Eye,
   EyeOff,
   Loader2,
+  PanelRight,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -28,22 +30,36 @@ import type {
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { CopyButton } from "../components/ui/Feedback";
-import { Field, SelectInput, SwitchToggle, TextareaInput, TextInput } from "../components/ui/FormFields";
+import {
+  Field,
+  SegmentedControl,
+  SelectInput,
+  SwitchToggle,
+  TextareaInput,
+  TextInput,
+} from "../components/ui/FormFields";
+import { SlideOver } from "../components/ui/SlideOver";
 import { formatMs, formatNumber } from "../lib/format";
 import {
   clearSessionPlaygroundKey,
+  loadPlaygroundKeyring,
   loadSessionPlaygroundKey,
   saveSessionPlaygroundKey,
+  type PlaygroundSessionKey,
 } from "../lib/playgroundSession";
 import type { RawSSEFrame } from "../lib/sse";
+import { useMediaQuery } from "../lib/useMediaQuery";
 
 const MarkdownMessage = lazy(() => import("../components/MarkdownMessage"));
 
 type RunStatus = "idle" | "waiting_first_byte" | "streaming" | "completed" | "aborted" | "error";
+type InspectorTab = "params" | "frames";
 
 export function PlaygroundPage() {
   const navigate = useNavigate();
+  const isDesktopXl = useMediaQuery("(min-width: 1280px)");
 
+  const [keyring] = useState<PlaygroundSessionKey[]>(() => loadPlaygroundKeyring());
   const [virtualKey, setVirtualKey] = useState<string>(() => loadSessionPlaygroundKey());
   const [showKey, setShowKey] = useState(false);
   const [authorizedModels, setAuthorizedModels] = useState<OpenAIModelItem[]>([]);
@@ -56,10 +72,8 @@ export function PlaygroundPage() {
   const [maxTokens, setMaxTokens] = useState("1024");
   const [temperature, setTemperature] = useState("0.7");
   const [instructions, setInstructions] = useState("");
-  const [statelessTest, setStatelessTest] = useState<
-    "none" | "previous_response_id" | "store_true"
-  >("none");
-  const [showPayloadPreview, setShowPayloadPreview] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("params");
 
   const [history, setHistory] = useState<PlaygroundChatTurn[]>([]);
   const [prompt, setPrompt] = useState("");
@@ -70,7 +84,6 @@ export function PlaygroundPage() {
     code: string;
     type: string;
     message: string;
-    retryAfter: string | null;
     hint: string;
   } | null>(null);
   const [inBandError, setInBandError] = useState<{
@@ -86,7 +99,6 @@ export function PlaygroundPage() {
   const [eventCount, setEventCount] = useState(0);
   const [usage, setUsage] = useState<PlaygroundUsage | null>(null);
   const [frames, setFrames] = useState<RawSSEFrame[]>([]);
-  const [showRawFrames, setShowRawFrames] = useState(true);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -109,48 +121,73 @@ export function PlaygroundPage() {
         stream,
         instructions,
         history,
-        userInput: prompt || "你好，请用一句话介绍网关无状态架构。",
+        userInput: prompt,
         maxOutputTokens: parsedMaxTokens,
         temperature: parsedTemp,
-        injectStatelessTest: endpoint === "/v1/responses" ? statelessTest : "none",
       }),
-    [endpoint, model, stream, instructions, history, prompt, parsedMaxTokens, parsedTemp, statelessTest],
+    [endpoint, model, stream, instructions, history, prompt, parsedMaxTokens, parsedTemp],
   );
 
-  const handleVirtualKeyChange = (val: string) => {
-    setVirtualKey(val);
-    if (val.trim()) {
-      saveSessionPlaygroundKey(val.trim());
-    } else {
-      clearSessionPlaygroundKey();
-    }
-  };
-
-  const handleLoadModels = async () => {
-    if (!virtualKey.trim()) {
-      setModelsError("请先填写 Virtual Key");
+  const loadModelsForKey = useCallback(async (key: string, signal?: AbortSignal) => {
+    const trimmed = key.trim();
+    if (!trimmed) {
+      setAuthorizedModels([]);
+      setModelsError(null);
       return;
     }
     setLoadingModels(true);
     setModelsError(null);
     try {
-      const items = await fetchVirtualKeyModels(virtualKey);
+      const items = await fetchVirtualKeyModels(trimmed, signal);
+      if (signal?.aborted) return;
       setAuthorizedModels(items);
-      if (items.length > 0 && !items.some((m) => m.id === model)) {
-        setModel(items[0].id);
+      if (items.length > 0) {
+        setModel((prev) => (items.some((m) => m.id === prev) ? prev : items[0].id));
       }
     } catch (err) {
+      if (signal?.aborted || isAbortError(err, signal)) return;
       if (err instanceof PlaygroundApiError) {
         setModelsError(
           err.status === 401
-            ? `Virtual Key 校验失败 (401 ${err.errorCode})，不会影响当前管理员登录状态`
-            : `${err.message} (${err.status} ${err.errorCode})`,
+            ? `密钥无效 (${err.errorCode})`
+            : `${err.message} (${err.status})`,
         );
       } else {
-        setModelsError("请求 /v1/models 失败");
+        setModelsError("模型列表拉取失败");
       }
     } finally {
-      setLoadingModels(false);
+      if (!signal?.aborted) {
+        setLoadingModels(false);
+      }
+    }
+  }, []);
+
+  // Debounced auto-fetch /v1/models when a plausible Virtual Key is entered
+  useEffect(() => {
+    const trimmed = virtualKey.trim();
+    if (trimmed.length < 8) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadModelsForKey(trimmed, controller.signal);
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [virtualKey, loadModelsForKey]);
+
+  const handleVirtualKeyChange = (val: string) => {
+    setVirtualKey(val);
+    if (val.trim().length < 8) {
+      setAuthorizedModels([]);
+      setModelsError(null);
+    }
+    if (val.trim()) {
+      saveSessionPlaygroundKey(val.trim());
+    } else {
+      clearSessionPlaygroundKey();
     }
   };
 
@@ -178,7 +215,6 @@ export function PlaygroundPage() {
       userInput: trimmedPrompt,
       maxOutputTokens: parsedMaxTokens,
       temperature: parsedTemp,
-      injectStatelessTest: endpoint === "/v1/responses" ? statelessTest : "none",
     });
 
     const prevHistory = history;
@@ -187,8 +223,7 @@ export function PlaygroundPage() {
       role: "user",
       content: trimmedPrompt,
     };
-    const nextHistory = [...prevHistory, userTurn];
-    setHistory(nextHistory);
+    setHistory([...prevHistory, userTurn]);
     setPrompt("");
     setStreamingText("");
     setHttpError(null);
@@ -272,22 +307,19 @@ export function PlaygroundPage() {
       }
       setRunStatus("error");
       if (err instanceof PlaygroundApiError) {
-        let hint = "请查看请求参数或网关日志";
+        let hint = "请核对请求参数或上游配置";
         if (err.status === 401) {
-          hint = "Virtual Key 无效、禁用、过期或已被吊销（不影响管理员会话）";
+          hint = "虚拟密钥无效、禁用、过期或已吊销";
         } else if (err.status === 403) {
-          hint = "该 Virtual Key 的 allowed_models 白名单未包含所选逻辑 Model";
+          hint = "该密钥的模型白名单未包含所选逻辑模型";
         } else if (err.status === 400) {
-          hint =
-            err.errorCode === "stateful_responses_unsupported"
-              ? "网关强制无状态运行，已拦截 previous_response_id / store: true"
-              : "请求体不符合网关无状态约束或超过单次请求 Token 上限";
+          hint = "请求参数不合法或超过单次请求 Token 上限";
         } else if (err.status === 429) {
-          hint = `触发租户配额或 RPM/TPM 限流${err.retryAfter ? `，建议 ${err.retryAfter}s 后重试` : ""}`;
+          hint = `触发配额或限流${err.retryAfter ? `，建议 ${err.retryAfter}s 后重试` : ""}`;
         } else if (err.status === 502) {
-          hint = "上游 Channel 凭证 (401/403) 或上游响应异常，请前往 /routing 检查 Channel 配置";
+          hint = "上游渠道认证或响应异常，请前往渠道页检查";
         } else if (err.status === 503) {
-          hint = "所选 Model 暂无健康可用的 Channel（可能已全部触发熔断 Open）";
+          hint = "当前模型暂无健康可用渠道";
         }
         setRequestId(err.requestId);
         setHttpError({
@@ -295,7 +327,6 @@ export function PlaygroundPage() {
           code: err.errorCode,
           type: err.errorType,
           message: err.message,
-          retryAfter: err.retryAfter,
           hint,
         });
       } else {
@@ -304,8 +335,7 @@ export function PlaygroundPage() {
           code: "network_error",
           type: "client_error",
           message: err instanceof Error ? err.message : "网络请求异常",
-          retryAfter: null,
-          hint: "请确认本地 Go 网关 (:8080) 与 Vite 代理 (:5173) 正常运行",
+          hint: "请确认本地服务连接正常",
         });
       }
     } finally {
@@ -314,96 +344,141 @@ export function PlaygroundPage() {
   };
 
   const isBusy = runStatus === "waiting_first_byte" || runStatus === "streaming";
+  const hasTelemetry =
+    requestId !== null || ttftMs !== null || durationMs !== null || usage !== null;
 
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr_340px] gap-4 items-start">
-      {/* Left: Request & Auth Controls */}
-      <section className="rounded-xl bg-white border border-slate-200 p-4 space-y-4">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-900">数据面鉴权 (Virtual Key)</span>
-            {virtualKey ? (
-              <button
-                type="button"
-                onClick={() => handleVirtualKeyChange("")}
-                className="text-[11px] text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                清除
-              </button>
-            ) : null}
-          </div>
-          <div className="relative">
-            <TextInput
-              aria-label="Virtual Key"
-              type={showKey ? "text" : "password"}
-              className="pr-9 font-mono text-xs"
-              value={virtualKey}
-              onChange={(e) => handleVirtualKeyChange(e.target.value)}
-              placeholder="gw-vk-..."
-            />
-            <button
-              type="button"
-              aria-label={showKey ? "隐藏 Virtual Key" : "显示 Virtual Key"}
-              onClick={() => setShowKey((s) => !s)}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 cursor-pointer"
-            >
-              {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="w-full"
-            loading={loadingModels}
-            icon={<RefreshCw className="h-3.5 w-3.5" />}
-            onClick={() => void handleLoadModels()}
+  const inspectorBody =
+    inspectorTab === "params" ? (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-2.5">
+          <Field
+            label={endpoint === "/v1/responses" ? "max_output_tokens" : "max_tokens"}
+            htmlFor="pg-max-tokens"
           >
-            校验并拉取可用 Model (GET /v1/models)
-          </Button>
-          {modelsError ? (
-            <p className="text-xs text-red-600 m-0">{modelsError}</p>
-          ) : authorizedModels.length > 0 ? (
-            <p className="text-[11px] text-emerald-700 m-0">
-              已加载 {authorizedModels.length} 个授权逻辑 Model
-            </p>
-          ) : null}
+            <TextInput
+              id="pg-max-tokens"
+              type="number"
+              min={1}
+              value={maxTokens}
+              onChange={(e) => setMaxTokens(e.target.value)}
+              placeholder="4096"
+            />
+          </Field>
+          <Field label="temperature" htmlFor="pg-temp">
+            <TextInput
+              id="pg-temp"
+              type="number"
+              step="0.1"
+              min={0}
+              max={2}
+              value={temperature}
+              onChange={(e) => setTemperature(e.target.value)}
+            />
+          </Field>
         </div>
 
-        <div className="pt-3 border-t border-slate-100 space-y-3">
-          <Field label="请求协议入口">
-            <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-lg">
+        <Field label="System / Instructions" htmlFor="pg-instructions">
+          <TextareaInput
+            id="pg-instructions"
+            rows={3}
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+            placeholder="可选系统指令..."
+          />
+        </Field>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+            <PanelRight className="h-3.5 w-3.5" />
+            <span>请求体预览</span>
+          </div>
+          <pre className="rounded-lg bg-[#141417] text-zinc-100 border border-[var(--border-subtle)] p-3 text-xs overflow-x-auto max-h-56 m-0">
+            {JSON.stringify(previewPayload, null, 2)}
+          </pre>
+        </div>
+      </div>
+    ) : (
+      <div className="rounded-lg bg-[#141417] text-zinc-200 p-3 min-h-[260px] max-h-[520px] overflow-y-auto space-y-2 font-mono text-xs">
+        {frames.length === 0 ? (
+          <div className="text-zinc-500">暂无 SSE 帧记录</div>
+        ) : (
+          frames.map((f, idx) => (
+            <div key={idx} className="border-b border-zinc-800 pb-1.5 last:border-b-0">
+              {f.event ? <div className="text-emerald-400">event: {f.event}</div> : null}
+              <div className="text-zinc-300 break-all">data: {f.data}</div>
+            </div>
+          ))
+        )}
+      </div>
+    );
+
+  return (
+    <div className="space-y-3">
+      {/* Top Compact Workbench Toolbar */}
+      <section className="gw-surface rounded-[10px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0 w-full sm:w-auto">
+          {/* Session keyring picker + Virtual Key input */}
+          <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[230px] sm:flex-1 sm:max-w-sm">
+            {keyring.length > 0 ? (
+              <SelectInput
+                aria-label="会话密钥切换"
+                className="w-32 sm:w-36 !h-8 sm:!text-xs shrink-0"
+                value={keyring.some((k) => k.secretKey === virtualKey) ? virtualKey : "__custom__"}
+                onChange={(e) => {
+                  if (e.target.value !== "__custom__") {
+                    handleVirtualKeyChange(e.target.value);
+                  }
+                }}
+              >
+                {keyring.map((k) => (
+                  <option key={k.secretKey} value={k.secretKey}>
+                    {k.label} ({k.keyPrefix})
+                  </option>
+                ))}
+                <option value="__custom__">手动输入...</option>
+              </SelectInput>
+            ) : null}
+
+            <div className="relative flex-1 min-w-[130px]">
+              <TextInput
+                aria-label="Virtual Key"
+                type={showKey ? "text" : "password"}
+                className="!h-8 pr-8 font-mono sm:!text-xs"
+                value={virtualKey}
+                onChange={(e) => handleVirtualKeyChange(e.target.value)}
+                placeholder="输入 gw-vk-..."
+              />
               <button
                 type="button"
-                onClick={() => setEndpoint("/v1/chat/completions")}
-                className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  endpoint === "/v1/chat/completions"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                aria-label={showKey ? "隐藏 Virtual Key" : "显示 Virtual Key"}
+                onClick={() => setShowKey((s) => !s)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                Chat Completions
-              </button>
-              <button
-                type="button"
-                onClick={() => setEndpoint("/v1/responses")}
-                className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  endpoint === "/v1/responses"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                Responses API
+                {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
             </div>
-          </Field>
+          </div>
 
-          <Field label="逻辑 Model" htmlFor="pg-model">
+          <SegmentedControl
+            ariaLabel="接口协议"
+            value={endpoint}
+            onChange={setEndpoint}
+            className="max-w-full"
+            options={[
+              { value: "/v1/chat/completions", label: "Chat Completions" },
+              { value: "/v1/responses", label: "Responses API" },
+            ]}
+          />
+
+          {/* Model picker */}
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
             {authorizedModels.length > 0 ? (
               <SelectInput
                 id="pg-model"
+                aria-label="逻辑模型"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="font-mono text-xs"
+                className="!h-8 flex-1 sm:w-44 font-mono sm:!text-xs"
               >
                 {authorizedModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -414,383 +489,327 @@ export function PlaygroundPage() {
             ) : (
               <TextInput
                 id="pg-model"
+                aria-label="逻辑模型"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="font-mono text-xs"
-                placeholder="gpt-4o-mini"
+                className="!h-8 flex-1 sm:w-44 font-mono sm:!text-xs"
+                placeholder="输入模型名或先填密钥"
               />
             )}
-          </Field>
-
-          <SwitchToggle
-            id="pg-stream"
-            checked={stream}
-            onCheckedChange={setStream}
-            label="启用 SSE 流式响应 (stream)"
-            description="基于原生 fetch + ReadableStream 逐帧解码"
-          />
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <Field
-              label={endpoint === "/v1/responses" ? "max_output_tokens" : "max_tokens"}
-              htmlFor="pg-max-tokens"
+            <button
+              type="button"
+              aria-label="刷新可用模型"
+              disabled={loadingModels || !virtualKey.trim()}
+              onClick={() => void loadModelsForKey(virtualKey)}
+              className="h-8 w-8 shrink-0 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
             >
-              <TextInput
-                id="pg-max-tokens"
-                type="number"
-                min={1}
-                value={maxTokens}
-                onChange={(e) => setMaxTokens(e.target.value)}
-                placeholder="留空按 4096 预留"
-              />
-            </Field>
-            <Field label="temperature" htmlFor="pg-temp">
-              <TextInput
-                id="pg-temp"
-                type="number"
-                step="0.1"
-                min={0}
-                max={2}
-                value={temperature}
-                onChange={(e) => setTemperature(e.target.value)}
-              />
-            </Field>
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
+            </button>
           </div>
 
-          <Field label="System / Instructions" htmlFor="pg-instructions">
-            <TextareaInput
-              id="pg-instructions"
-              rows={2}
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              placeholder="可选系统指令..."
-              className="text-xs"
+          {modelsError ? (
+            <span className="text-xs text-[var(--status-err)]">{modelsError}</span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 w-full sm:w-auto shrink-0">
+          <div className="flex items-center gap-2 px-2.5 h-8 rounded-[7px] bg-[var(--bg-muted)]">
+            <SwitchToggle
+              id="pg-stream"
+              size="sm"
+              checked={stream}
+              onCheckedChange={setStream}
+              label="流式"
             />
-          </Field>
+          </div>
 
-          {endpoint === "/v1/responses" ? (
-            <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2">
-              <div className="text-[11px] text-blue-900 leading-relaxed">
-                当前网关运行于<strong>无状态模式</strong>，不支持{" "}
-                <code>previous_response_id</code> 或 <code>store: true</code>；多轮历史将由前端拼装为完整{" "}
-                <code>input[]</code>。
-              </div>
-              <Field label="无状态拒收自检（演示 400）" htmlFor="pg-stateless-test">
-                <SelectInput
-                  id="pg-stateless-test"
-                  className="h-8 text-xs"
-                  value={statelessTest}
-                  onChange={(e) =>
-                    setStatelessTest(
-                      e.target.value as "none" | "previous_response_id" | "store_true",
-                    )
-                  }
-                >
-                  <option value="none">正常无状态请求</option>
-                  <option value="previous_response_id">注入 previous_response_id</option>
-                  <option value="store_true">注入 store: true</option>
-                </SelectInput>
-              </Field>
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => setShowPayloadPreview((s) => !s)}
-            className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+          <Button
+            variant={inspectorOpen ? "primary" : "secondary"}
+            size="sm"
+            icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+            onClick={() => setInspectorOpen((o) => !o)}
           >
-            <Code2 className="h-3.5 w-3.5" />
-            {showPayloadPreview ? "收起请求 JSON 预览" : "展开请求 JSON 预览"}
-          </button>
-
-          {showPayloadPreview ? (
-            <pre className="rounded-lg bg-slate-900 text-slate-100 p-3 text-[11px] overflow-x-auto max-h-52 m-0">
-              {JSON.stringify(previewPayload, null, 2)}
-            </pre>
-          ) : null}
+            参数与帧{frames.length > 0 ? ` (${frames.length})` : ""}
+          </Button>
         </div>
       </section>
 
-      {/* Center: Conversation & Streaming Viewport */}
-      <section className="rounded-xl bg-white border border-slate-200 flex flex-col min-h-[620px]">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-slate-900">双协议流式对话</span>
-            <Badge tone="neutral" className="font-mono">
-              POST {endpoint}
-            </Badge>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={isBusy || (history.length === 0 && !streamingText)}
-            icon={<Trash2 className="h-3.5 w-3.5" />}
-            onClick={() => {
-              setHistory([]);
-              setStreamingText("");
-              setHttpError(null);
-              setInBandError(null);
-            }}
-          >
-            清空对话
-          </Button>
-        </div>
+      {/* Main Full-Width Conversation + Collapsible Inspector */}
+      <div
+        className={`grid grid-cols-1 gap-4 items-start ${
+          inspectorOpen && isDesktopXl ? "xl:grid-cols-[1fr_340px]" : ""
+        }`}
+      >
+        <section className="gw-surface rounded-[10px] flex flex-col min-h-[420px] sm:min-h-[calc(100vh-185px)]">
+          {/* Sub-header */}
+          <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Badge tone="neutral" className="font-mono">
+                POST {endpoint}
+              </Badge>
+              <Badge
+                tone={
+                  runStatus === "completed"
+                    ? "success"
+                    : runStatus === "error"
+                      ? "danger"
+                      : runStatus === "aborted"
+                        ? "warning"
+                        : runStatus === "streaming" || runStatus === "waiting_first_byte"
+                          ? "info"
+                          : "neutral"
+                }
+              >
+                {runStatus === "idle"
+                  ? "就绪"
+                  : runStatus === "waiting_first_byte"
+                    ? "等待首字节"
+                    : runStatus === "streaming"
+                      ? "流式输出中"
+                      : runStatus === "completed"
+                        ? "已完成"
+                        : runStatus === "aborted"
+                          ? "已中止"
+                          : "错误"}
+              </Badge>
+            </div>
 
-        <div className="flex-1 p-4 space-y-4 overflow-y-auto max-h-[520px]">
-          {history.length === 0 && !streamingText && !httpError && !inBandError ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-16 text-slate-400">
-              <p className="text-sm font-medium text-slate-600 m-0">
-                准备就绪，输入 Prompt 发起 {endpoint} 推理
-              </p>
-              <p className="text-xs text-slate-400 mt-1.5 max-w-md m-0">
-                流式生成中可随时点击“停止生成”测试 AbortController 断连与租约释放；完成后可一键前往 Ledger 核对 Token 与耗时。
-              </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isBusy || (history.length === 0 && !streamingText && !httpError)}
+              icon={<Trash2 className="h-3.5 w-3.5" />}
+              onClick={() => {
+                setHistory([]);
+                setStreamingText("");
+                setHttpError(null);
+                setInBandError(null);
+                setRequestId(null);
+                setTtftMs(null);
+                setDurationMs(null);
+                setUsage(null);
+                setFrames([]);
+                setEventCount(0);
+                setRunStatus("idle");
+              }}
+            >
+              清空
+            </Button>
+          </div>
+
+          {/* Messages Viewport */}
+          <div className="flex-1 p-5 space-y-4 overflow-y-auto max-h-[calc(100vh-340px)]">
+            {history.length === 0 && !streamingText && !httpError && !inBandError ? (
+              <div className="h-full flex items-center justify-center py-20 text-xs text-[var(--text-muted)]">
+                输入消息并发送，开始验证路由、流式输出与 Token 结算
+              </div>
+            ) : null}
+
+            {history.map((turn) => (
+              <div
+                key={turn.id}
+                className={`flex ${turn.role === "user" ? "justify-end" : "justify-start"}`}
+              >
+                <div
+                  className={`max-w-[85%] rounded-xl px-4 py-3 text-sm ${
+                    turn.role === "user"
+                      ? "bg-[var(--accent-brand)] text-white whitespace-pre-wrap"
+                      : "bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  {turn.role === "user" ? (
+                    turn.content
+                  ) : (
+                    <Suspense fallback={<div className="whitespace-pre-wrap">{turn.content}</div>}>
+                      <MarkdownMessage content={turn.content} />
+                    </Suspense>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {streamingText ? (
+              <div className="flex justify-start">
+                <div className="max-w-[85%] rounded-xl px-4 py-3 bg-[var(--bg-canvas)] border border-[var(--accent-brand)]/40 text-[var(--text-primary)]">
+                  <Suspense fallback={<div className="whitespace-pre-wrap">{streamingText}</div>}>
+                    <MarkdownMessage content={streamingText} />
+                  </Suspense>
+                  <span className="inline-block w-1.5 h-4 bg-[var(--accent-brand)] animate-pulse align-middle ml-1" />
+                </div>
+              </div>
+            ) : runStatus === "waiting_first_byte" ? (
+              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-brand)]" />
+                <span>等待上游首字节响应...</span>
+              </div>
+            ) : null}
+
+            {httpError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--status-err-border)] bg-[var(--status-err-bg)] p-4 text-xs text-[var(--status-err)] space-y-1"
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    HTTP {httpError.status} · {httpError.code} ({httpError.type})
+                  </span>
+                </div>
+                <div>{httpError.message}</div>
+                <div className="opacity-85">{httpError.hint}</div>
+              </div>
+            ) : null}
+
+            {inBandError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-4 text-xs text-[var(--status-warn)] space-y-1"
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    带内错误 ({inBandError.errorCode} / {inBandError.errorType})
+                  </span>
+                </div>
+                <div>{inBandError.message}</div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Inline Compact Telemetry Pill Strip */}
+          {hasTelemetry ? (
+            <div className="px-4 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-[var(--text-secondary)]">
+                <span>TTFT {ttftMs !== null ? formatMs(ttftMs) : "—"}</span>
+                <span>总耗时 {durationMs !== null ? formatMs(durationMs) : "—"}</span>
+                <span>帧 {formatNumber(eventCount)}</span>
+                {usage ? (
+                  <span>
+                    Tokens {formatNumber(usage.total_tokens)} ({formatNumber(usage.input_tokens)}/
+                    {formatNumber(usage.output_tokens)})
+                  </span>
+                ) : null}
+              </div>
+
+              {requestId ? (
+                <div className="flex items-center gap-2">
+                  <code className="text-xs font-mono text-[var(--text-muted)]">
+                    {requestId.slice(0, 14)}
+                  </code>
+                  <CopyButton value={requestId} label="复制 ID" />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<ArrowUpRight className="h-3.5 w-3.5" />}
+                    onClick={() =>
+                      navigate(
+                        `/ledger?model=${encodeURIComponent(model.trim())}&highlight=${encodeURIComponent(requestId)}`,
+                      )
+                    }
+                  >
+                    查账本
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
-          {history.map((turn) => (
-            <div
-              key={turn.id}
-              className={`flex ${turn.role === "user" ? "justify-end" : "justify-start"}`}
-            >
-              <div
-                className={`max-w-[85%] rounded-xl px-4 py-3 text-sm ${
-                  turn.role === "user"
-                    ? "bg-slate-900 text-white whitespace-pre-wrap"
-                    : "bg-slate-50 border border-slate-200 text-slate-900"
-                }`}
-              >
-                {turn.role === "user" ? (
-                  turn.content
+          {/* Composer */}
+          <form
+            onSubmit={(e) => void handleSend(e)}
+            className="p-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] rounded-b-[10px] space-y-2.5"
+          >
+            <TextareaInput
+              aria-label="Prompt 输入框"
+              rows={3}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder="输入消息... (Cmd/Ctrl + Enter 发送)"
+              disabled={isBusy}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                上下文 {history.length} 条消息
+              </span>
+              <div className="flex items-center gap-2">
+                {isBusy ? (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    icon={<Square className="h-3.5 w-3.5" />}
+                    onClick={handleStop}
+                  >
+                    停止生成
+                  </Button>
                 ) : (
-                  <Suspense fallback={<div className="whitespace-pre-wrap">{turn.content}</div>}>
-                    <MarkdownMessage content={turn.content} />
-                  </Suspense>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={!virtualKey.trim() || !model.trim() || !prompt.trim()}
+                    icon={<Send className="h-3.5 w-3.5" />}
+                  >
+                    发送请求
+                  </Button>
                 )}
               </div>
             </div>
-          ))}
+          </form>
+        </section>
 
-          {streamingText ? (
-            <div className="flex justify-start">
-              <div className="max-w-[85%] rounded-xl px-4 py-3 bg-slate-50 border border-blue-200 text-slate-900">
-                <Suspense fallback={<div className="whitespace-pre-wrap">{streamingText}</div>}>
-                  <MarkdownMessage content={streamingText} />
-                </Suspense>
-                <span className="inline-block w-1.5 h-4 bg-blue-600 animate-pulse align-middle ml-1" />
-              </div>
+        {/* Collapsible Right Inspector (side panel on xl+, SlideOver on <xl) */}
+        {inspectorOpen && isDesktopXl ? (
+          <aside className="gw-surface rounded-[10px] overflow-hidden flex flex-col max-h-[calc(100vh-185px)]">
+            <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <SegmentedControl
+                ariaLabel="检查器页签"
+                value={inspectorTab}
+                onChange={setInspectorTab}
+                options={[
+                  { value: "params", label: "请求参数" },
+                  { value: "frames", label: "SSE 帧", count: frames.length },
+                ]}
+              />
+              <button
+                type="button"
+                aria-label="收起参数与帧面板"
+                onClick={() => setInspectorOpen(false)}
+                className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          ) : runStatus === "waiting_first_byte" ? (
-            <div className="flex items-center gap-2 text-xs text-slate-500 px-1">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
-              <span>已发出请求，正在等待网关准入与上游首字节响应...</span>
-            </div>
-          ) : null}
-
-          {httpError ? (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900 space-y-1.5"
-            >
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4 text-red-600" />
-                <span>
-                  HTTP {httpError.status} · {httpError.code} ({httpError.type})
-                </span>
-              </div>
-              <div className="text-red-800">{httpError.message}</div>
-              <div className="text-red-700/90">排查提示：{httpError.hint}</div>
-            </div>
-          ) : null}
-
-          {inBandError ? (
-            <div
-              role="alert"
-              className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1"
-            >
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
-                <span>
-                  首字节后带内错误帧 ({inBandError.errorCode} / {inBandError.errorType})
-                </span>
-              </div>
-              <div>{inBandError.message}</div>
-            </div>
-          ) : null}
-        </div>
-
-        <form
-          onSubmit={(e) => void handleSend(e)}
-          className="p-4 border-t border-slate-200 bg-slate-50/50 space-y-2.5"
-        >
-          <TextareaInput
-            aria-label="Prompt 输入框"
-            rows={3}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-            placeholder="输入测试消息... (Ctrl/Cmd + Enter 发送)"
-            disabled={isBusy}
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-400">
-              多轮历史共 {history.length} 条 · 由前端无状态组装
-            </span>
-            <div className="flex items-center gap-2">
-              {isBusy ? (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  icon={<Square className="h-3.5 w-3.5" />}
-                  onClick={handleStop}
-                >
-                  停止生成 (Abort)
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={!virtualKey.trim() || !model.trim() || !prompt.trim()}
-                  icon={<Send className="h-3.5 w-3.5" />}
-                >
-                  发送请求
-                </Button>
-              )}
-            </div>
-          </div>
-        </form>
-      </section>
-
-      {/* Right: Live Telemetry & Raw SSE Frame Inspector */}
-      <section className="rounded-xl bg-white border border-slate-200 p-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900 m-0">实时遥测面板</h2>
-          <Badge
-            tone={
-              runStatus === "completed"
-                ? "success"
-                : runStatus === "error"
-                  ? "danger"
-                  : runStatus === "aborted"
-                    ? "warning"
-                    : runStatus === "streaming" || runStatus === "waiting_first_byte"
-                      ? "info"
-                      : "neutral"
-            }
-          >
-            {runStatus === "idle"
-              ? "空闲"
-              : runStatus === "waiting_first_byte"
-                ? "等待首字节"
-                : runStatus === "streaming"
-                  ? "流式输出中"
-                  : runStatus === "completed"
-                    ? "已完成"
-                    : runStatus === "aborted"
-                      ? "已中止"
-                      : "错误"}
-          </Badge>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <div className="text-slate-400">TTFT (首字延迟)</div>
-            <div className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-              {ttftMs !== null ? formatMs(ttftMs) : "—"}
-            </div>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <div className="text-slate-400">端到端总耗时</div>
-            <div className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-              {durationMs !== null ? formatMs(durationMs) : "—"}
-            </div>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <div className="text-slate-400">收到 SSE 帧数</div>
-            <div className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-              {formatNumber(eventCount)}
-            </div>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-2.5">
-            <div className="text-slate-400">Total Tokens</div>
-            <div className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-              {usage ? formatNumber(usage.total_tokens) : "—"}
-            </div>
-          </div>
-        </div>
-
-        {usage ? (
-          <div className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600 flex items-center justify-between tabular-nums">
-            <span>Input: {formatNumber(usage.input_tokens)}</span>
-            <span>Output: {formatNumber(usage.output_tokens)}</span>
-          </div>
-        ) : runStatus === "completed" || (runStatus === "aborted" && requestId !== null) ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-            本次流响应未附带 usage，网关后端已自动启用启发式估算并记账，请前往 Ledger 核对{" "}
-            <code>usage_estimated</code>。
-          </div>
+            <div className="p-4 overflow-y-auto flex-1">{inspectorBody}</div>
+          </aside>
         ) : null}
+      </div>
 
-        <div className="space-y-2 pt-2 border-t border-slate-100">
-          <div className="text-xs font-medium text-slate-700">X-Request-Id</div>
-          <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5">
-            <code className="text-[11px] text-slate-700 truncate">
-              {requestId ?? "尚未产生请求"}
-            </code>
-            {requestId ? <CopyButton value={requestId} /> : null}
+      {!isDesktopXl ? (
+        <SlideOver
+          open={inspectorOpen}
+          onOpenChange={setInspectorOpen}
+          title="参数与帧检查器"
+        >
+          <div className="space-y-4">
+            <SegmentedControl
+              ariaLabel="检查器页签"
+              value={inspectorTab}
+              onChange={setInspectorTab}
+              options={[
+                { value: "params", label: "请求参数" },
+                { value: "frames", label: "SSE 帧", count: frames.length },
+              ]}
+            />
+            {inspectorBody}
           </div>
-          {requestId ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              icon={<ArrowUpRight className="h-3.5 w-3.5" />}
-              onClick={() =>
-                navigate(
-                  `/ledger?model=${encodeURIComponent(model.trim())}&highlight=${encodeURIComponent(requestId)}`,
-                )
-              }
-            >
-              在 Ledger 中查看本次请求
-            </Button>
-          ) : null}
-        </div>
-
-        <div className="space-y-2 pt-2 border-t border-slate-100">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-700">
-              SSE 原始帧检查器 ({frames.length})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowRawFrames((s) => !s)}
-              className="text-[11px] text-slate-500 hover:text-slate-900 cursor-pointer"
-            >
-              {showRawFrames ? "收起" : "展开"}
-            </button>
-          </div>
-          {showRawFrames ? (
-            <div className="rounded-lg bg-slate-900 text-slate-200 p-2.5 max-h-60 overflow-y-auto space-y-1.5 font-mono text-[11px]">
-              {frames.length === 0 ? (
-                <div className="text-slate-500">等待 SSE 事件流...</div>
-              ) : (
-                frames.map((f, idx) => (
-                  <div key={idx} className="border-b border-slate-800 pb-1 last:border-b-0">
-                    {f.event ? <div className="text-emerald-400">event: {f.event}</div> : null}
-                    <div className="text-slate-300 break-all">data: {f.data}</div>
-                  </div>
-                ))
-              )}
-            </div>
-          ) : null}
-        </div>
-      </section>
+        </SlideOver>
+      ) : null}
     </div>
   );
 }

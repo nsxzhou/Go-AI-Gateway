@@ -1,15 +1,16 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Lock, ReceiptText, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, ReceiptText, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { listLedger, listTenants, listVirtualKeys } from "../api/admin";
 import type { LedgerQueryFilter, LedgerRow } from "../api/types";
 import { Badge, HttpStatusBadge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { CopyButton, EmptyState, ErrorBanner, SkeletonRows } from "../components/ui/Feedback";
-import { SelectInput, TextInput } from "../components/ui/FormFields";
+import { SearchInput, SelectInput, TextInput } from "../components/ui/FormFields";
 import { SlideOver } from "../components/ui/SlideOver";
 import { formatDateTime, formatMs, formatNumber } from "../lib/format";
+import { useMediaQuery } from "../lib/useMediaQuery";
 
 type TimePreset = "all" | "15m" | "1h" | "24h" | "7d" | "custom";
 type StatusPreset = "" | "2xx" | "4xx" | "5xx" | "custom";
@@ -27,6 +28,7 @@ function computePresetRange(preset: Exclude<TimePreset, "all" | "custom">): { fr
 
 export function LedgerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const isMobile = useMediaQuery("(max-width: 767px)");
   const initialModel = searchParams.get("model") ?? "";
   const highlightRequestId = searchParams.get("highlight") ?? "";
 
@@ -110,6 +112,13 @@ export function LedgerPage() {
     return null;
   }, [manualSelectedRow, highlightRequestId, dismissedHighlight, rows]);
 
+  const highlightMissing = Boolean(
+    highlightRequestId &&
+      dismissedHighlight !== highlightRequestId &&
+      ledgerQuery.isSuccess &&
+      !rows.some((r) => r.request_id === highlightRequestId),
+  );
+
   const resetFilters = () => {
     setTenantId("");
     setVirtualKeyId("");
@@ -127,149 +136,6 @@ export function LedgerPage() {
 
   return (
     <div className="space-y-4">
-      {/* Privacy boundary banner */}
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-600">
-        <div className="flex items-center gap-2">
-          <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-          <span>
-            隐私与审计边界：网关默认不落盘 Prompt 原文与响应正文，不涉及计费金额列，仅保留请求元数据、Token 细分用量与毫秒耗时。
-          </span>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={ledgerQuery.isFetching}
-          icon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void ledgerQuery.refetch()}
-        >
-          刷新账本
-        </Button>
-      </div>
-
-      {/* Filter Bar */}
-      <section className="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <SelectInput
-            aria-label="按 Tenant 筛选"
-            value={tenantId}
-            onChange={(e) => {
-              setTenantId(e.target.value);
-              setVirtualKeyId("");
-              setPage(1);
-            }}
-          >
-            <option value="">全部 Tenant</option>
-            {(tenantsQuery.data ?? []).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </SelectInput>
-
-          <SelectInput
-            aria-label="按 Virtual Key 筛选"
-            value={virtualKeyId}
-            onChange={(e) => {
-              setVirtualKeyId(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">全部 Virtual Key</option>
-            {(vkeysQuery.data ?? []).map((vk) => (
-              <option key={vk.id} value={vk.id}>
-                {vk.name} ({vk.key_prefix})
-              </option>
-            ))}
-          </SelectInput>
-
-          <TextInput
-            aria-label="按 Model 或上游模型筛选"
-            value={modelQuery}
-            onChange={(e) => {
-              setModelQuery(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Model / 上游模型名"
-          />
-
-          <div className="flex items-center gap-2">
-            <SelectInput
-              aria-label="按 HTTP 状态筛选"
-              value={statusPreset}
-              onChange={(e) => {
-                setStatusPreset(e.target.value as StatusPreset);
-                setPage(1);
-              }}
-            >
-              <option value="">全部状态码</option>
-              <option value="2xx">2xx 成功</option>
-              <option value="4xx">4xx 客户端/准入拦截</option>
-              <option value="5xx">5xx 上游/网关异常</option>
-              <option value="custom">自定义精确状态码</option>
-            </SelectInput>
-            {statusPreset === "custom" ? (
-              <TextInput
-                aria-label="三位 HTTP 状态码"
-                className="w-24 font-mono"
-                value={customStatus}
-                maxLength={3}
-                onChange={(e) => {
-                  setCustomStatus(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="429"
-              />
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <SelectInput
-              aria-label="时间范围预设"
-              value={timePreset}
-              onChange={(e) => {
-                setTimePreset(e.target.value as TimePreset);
-                setPage(1);
-              }}
-            >
-              <option value="all">全部时间</option>
-              <option value="15m">最近 15 分钟</option>
-              <option value="1h">最近 1 小时</option>
-              <option value="24h">最近 24 小时</option>
-              <option value="7d">最近 7 天</option>
-              <option value="custom">自定义区间</option>
-            </SelectInput>
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
-              清空
-            </Button>
-          </div>
-        </div>
-
-        {timePreset === "custom" ? (
-          <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-600">
-            <span>起始时间：</span>
-            <TextInput
-              type="datetime-local"
-              className="w-52"
-              value={customFrom}
-              onChange={(e) => {
-                setCustomFrom(e.target.value);
-                setPage(1);
-              }}
-            />
-            <span>结束时间：</span>
-            <TextInput
-              type="datetime-local"
-              className="w-52"
-              value={customTo}
-              onChange={(e) => {
-                setCustomTo(e.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-        ) : null}
-      </section>
-
       {ledgerQuery.isError ? (
         <ErrorBanner
           title="账本查询失败"
@@ -278,36 +144,267 @@ export function LedgerPage() {
         />
       ) : null}
 
-      {/* Ledger Table */}
-      <section className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+      {highlightMissing ? (
+        <div className="gw-surface rounded-[9px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-[var(--text-secondary)]">
+            未在当前页定位到请求 <code className="font-mono text-[var(--text-primary)]">{highlightRequestId}</code>
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={ledgerQuery.isFetching}
+              onClick={() => void ledgerQuery.refetch()}
+            >
+              刷新重试
+            </Button>
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              查看全部记录
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <section className="gw-surface rounded-[10px] overflow-hidden">
+        {/* Compact Filter Bar */}
+        <div className="p-4 border-b border-[var(--border-subtle)] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 flex-1">
+              <SelectInput
+                aria-label="按租户筛选"
+                className="!h-8 sm:!text-xs"
+                value={tenantId}
+                onChange={(e) => {
+                  setTenantId(e.target.value);
+                  setVirtualKeyId("");
+                  setPage(1);
+                }}
+              >
+                <option value="">全部租户</option>
+                {(tenantsQuery.data ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </SelectInput>
+
+              <SelectInput
+                aria-label="按虚拟密钥筛选"
+                className="!h-8 sm:!text-xs"
+                value={virtualKeyId}
+                onChange={(e) => {
+                  setVirtualKeyId(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">全部密钥</option>
+                {(vkeysQuery.data ?? []).map((vk) => (
+                  <option key={vk.id} value={vk.id}>
+                    {vk.name} ({vk.key_prefix})
+                  </option>
+                ))}
+              </SelectInput>
+
+              <SearchInput
+                ariaLabel="按模型筛选"
+                value={modelQuery}
+                onChange={(next) => {
+                  setModelQuery(next);
+                  setPage(1);
+                }}
+                placeholder="逻辑模型 / 上游模型"
+              />
+
+              <div className="flex items-center gap-2">
+                <SelectInput
+                  aria-label="按 HTTP 状态筛选"
+                  className="!h-8 sm:!text-xs"
+                  value={statusPreset}
+                  onChange={(e) => {
+                    setStatusPreset(e.target.value as StatusPreset);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">全部状态码</option>
+                  <option value="2xx">2xx 成功</option>
+                  <option value="4xx">4xx 客户端异常</option>
+                  <option value="5xx">5xx 上游/网关异常</option>
+                  <option value="custom">自定义状态码</option>
+                </SelectInput>
+                {statusPreset === "custom" ? (
+                  <TextInput
+                    aria-label="三位 HTTP 状态码"
+                    className="!h-8 w-20 font-mono sm:!text-xs"
+                    value={customStatus}
+                    maxLength={3}
+                    onChange={(e) => {
+                      setCustomStatus(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="429"
+                  />
+                ) : null}
+              </div>
+
+              <SelectInput
+                aria-label="时间范围预设"
+                className="!h-8 sm:!text-xs"
+                value={timePreset}
+                onChange={(e) => {
+                  setTimePreset(e.target.value as TimePreset);
+                  setPage(1);
+                }}
+              >
+                <option value="all">全部时间</option>
+                <option value="15m">最近 15 分钟</option>
+                <option value="1h">最近 1 小时</option>
+                <option value="24h">最近 24 小时</option>
+                <option value="7d">最近 7 天</option>
+                <option value="custom">自定义区间</option>
+              </SelectInput>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                重置
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={ledgerQuery.isFetching}
+                icon={<RefreshCw className="h-3.5 w-3.5" />}
+                onClick={() => void ledgerQuery.refetch()}
+              >
+                刷新
+              </Button>
+            </div>
+          </div>
+
+          {timePreset === "custom" ? (
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-[var(--text-secondary)]">
+              <span>起：</span>
+              <TextInput
+                type="datetime-local"
+                className="w-52 !h-8 sm:!text-xs"
+                value={customFrom}
+                onChange={(e) => {
+                  setCustomFrom(e.target.value);
+                  setPage(1);
+                }}
+              />
+              <span>止：</span>
+              <TextInput
+                type="datetime-local"
+                className="w-52 !h-8 sm:!text-xs"
+                value={customTo}
+                onChange={(e) => {
+                  setCustomTo(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+          ) : null}
+        </div>
+
+        {/* Table Body */}
         {ledgerQuery.isLoading ? (
           <div className="p-5">
             <SkeletonRows rows={6} />
           </div>
         ) : rows.length === 0 ? (
-          <div className="p-6">
-            <EmptyState
-              icon={<ReceiptText className="h-8 w-8" />}
-              title="暂无匹配的 Ledger Entry 记录"
-              description="尝试放宽筛选条件，或前往双协议 Playground 发起一次推理请求（异步账本将在约 500ms 批量刷新后入库）。"
-            />
-          </div>
+          <EmptyState
+            icon={<ReceiptText className="h-7 w-7" />}
+            title="暂无匹配的消费账本记录"
+            action={
+              (tenantId || virtualKeyId || modelQuery || statusPreset || timePreset !== "all") ? (
+                <Button variant="secondary" size="sm" onClick={resetFilters}>
+                  清空筛选条件
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : isMobile ? (
+          <>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {rows.map((row) => (
+                <div
+                  key={row.id}
+                  onClick={() => setManualSelectedRow(row)}
+                  className="p-4 space-y-2 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono text-xs font-semibold text-[var(--text-primary)] truncate">
+                        {row.model_name || "—"}
+                      </span>
+                      <Badge tone="neutral">{row.stream ? "SSE" : "Sync"}</Badge>
+                    </div>
+                    <HttpStatusBadge status={row.http_status} />
+                  </div>
+                  <div className="text-xs font-mono text-[var(--text-muted)] break-all">
+                    {row.endpoint}
+                    {row.upstream_model ? ` → ${row.upstream_model}` : ""}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] tabular-nums">
+                    <span>
+                      {row.tenant_name || row.tenant_id} · {row.channel_name || "—"}
+                    </span>
+                    <span className="font-mono font-semibold text-[var(--text-primary)]">
+                      {formatNumber(row.total_tokens)} tok
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[var(--text-muted)] tabular-nums">
+                    <span>{formatDateTime(row.created_at)}</span>
+                    <span className="font-mono">
+                      {row.stream ? `${formatMs(row.ttft_ms)} / ` : ""}
+                      {formatMs(row.duration_ms)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+              <div className="tabular-nums">
+                共 <strong>{formatNumber(meta.total)}</strong> 条 · 第 {meta.page} / {totalPages} 页
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={meta.page <= 1}
+                  icon={<ChevronLeft className="h-3.5 w-3.5" />}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  上一页
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={meta.page >= totalPages}
+                  icon={<ChevronRight className="h-3.5 w-3.5" />}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  下一页
+                </Button>
+              </div>
+            </div>
+          </>
         ) : (
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
-                    <th className="py-2.5 px-4 font-medium">时间 & Request ID</th>
-                    <th className="py-2.5 px-4 font-medium">Tenant / Key</th>
-                    <th className="py-2.5 px-4 font-medium">接口与 Model</th>
-                    <th className="py-2.5 px-4 font-medium">Channel</th>
-                    <th className="py-2.5 px-4 font-medium">Token 结算</th>
-                    <th className="py-2.5 px-4 font-medium">TTFT / 耗时</th>
-                    <th className="py-2.5 px-4 font-medium">状态</th>
+                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">时间 / Request ID</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">租户 / 密钥</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">接口与模型</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">命中渠道</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Token 结算</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">TTFT / 耗时</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">状态</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[var(--border-subtle)]">
                   {rows.map((row) => {
                     const isHighlighted =
                       highlightRequestId !== "" && row.request_id === highlightRequestId;
@@ -317,69 +414,62 @@ export function LedgerPage() {
                         onClick={() => setManualSelectedRow(row)}
                         className={`cursor-pointer transition-colors ${
                           isHighlighted
-                            ? "bg-blue-50/80 hover:bg-blue-50"
-                            : "hover:bg-slate-50/70"
+                            ? "bg-[var(--accent-brand-soft)]"
+                            : "hover:bg-[var(--bg-surface-hover)]"
                         }`}
                       >
                         <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="text-xs text-slate-800 tabular-nums">
+                          <div className="text-xs text-[var(--text-primary)] tabular-nums">
                             {formatDateTime(row.created_at)}
                           </div>
-                          <div className="text-[11px] font-mono text-slate-400 truncate max-w-[170px]">
+                          <div className="text-xs font-mono text-[var(--text-muted)] truncate max-w-[170px]">
                             {row.request_id}
                           </div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="text-xs font-medium text-slate-900">
+                          <div className="text-xs font-semibold text-[var(--text-primary)]">
                             {row.tenant_name || row.tenant_id}
                           </div>
-                          <div className="text-[11px] text-slate-500 font-mono">
+                          <div className="text-xs text-[var(--text-muted)] font-mono">
                             {row.virtual_key_name} ({row.key_prefix})
                           </div>
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs font-medium text-slate-900">
-                              {row.model_name || "未解析模型"}
+                            <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                              {row.model_name || "—"}
                             </span>
                             <Badge tone="neutral">{row.stream ? "SSE" : "Sync"}</Badge>
                           </div>
-                          <div className="text-[11px] font-mono text-slate-400 truncate max-w-[200px]">
+                          <div className="text-xs font-mono text-[var(--text-muted)] break-all">
                             {row.endpoint}
                             {row.upstream_model ? ` → ${row.upstream_model}` : ""}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          {row.channel_name || <span className="text-slate-400">— (前置拦截)</span>}
+                        <td className="py-3 px-4 text-xs text-[var(--text-secondary)]">
+                          {row.channel_name || <span className="text-[var(--text-muted)]">—</span>}
                         </td>
                         <td className="py-3 px-4 tabular-nums">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-semibold text-slate-900">
+                            <span className="text-xs font-semibold font-mono text-[var(--text-primary)]">
                               {formatNumber(row.total_tokens)}
                             </span>
                             {row.usage_estimated ? (
-                              <Badge tone="warning" className="text-[10px]">
-                                <Sparkles className="h-2.5 w-2.5" />
-                                估算
-                              </Badge>
+                              <Badge tone="warning">≈ 估算</Badge>
                             ) : null}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            {formatNumber(row.input_tokens)} in / {formatNumber(row.output_tokens)} out
+                          <div className="text-xs text-[var(--text-muted)] whitespace-nowrap">
+                            入 {formatNumber(row.input_tokens)} · 出 {formatNumber(row.output_tokens)}
                           </div>
                         </td>
-                        <td className="py-3 px-4 tabular-nums text-xs text-slate-700 whitespace-nowrap">
-                          <div>{row.stream ? `TTFT ${formatMs(row.ttft_ms)}` : "TTFT —"}</div>
-                          <div className="text-[11px] text-slate-400">
-                            总 {formatMs(row.duration_ms)}
-                          </div>
+                        <td className="py-3 px-4 tabular-nums text-xs text-[var(--text-secondary)] whitespace-nowrap font-mono">
+                          <div>{row.stream ? formatMs(row.ttft_ms) : "—"}</div>
+                          <div className="text-[var(--text-muted)]">{formatMs(row.duration_ms)}</div>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <HttpStatusBadge status={row.http_status} />
-                          </div>
+                          <HttpStatusBadge status={row.http_status} />
                           {row.error_code ? (
-                            <div className="text-[11px] font-mono text-red-600 mt-0.5 truncate max-w-[140px]">
+                            <div className="text-xs font-mono text-[var(--status-err)] mt-0.5 truncate max-w-[140px]">
                               {row.error_code}
                             </div>
                           ) : null}
@@ -392,16 +482,16 @@ export function LedgerPage() {
             </div>
 
             {/* Pagination footer */}
-            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
               <div className="tabular-nums">
-                共 <strong>{formatNumber(meta.total)}</strong> 条记录 · 第 {meta.page} / {totalPages} 页
+                共 <strong>{formatNumber(meta.total)}</strong> 条 · 第 {meta.page} / {totalPages} 页
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 whitespace-nowrap">
                 <span>每页</span>
                 <SelectInput
                   aria-label="每页条数"
-                  className="w-20 h-8 text-xs"
+                  className="w-20 !h-8 sm:!text-xs"
                   value={pageSize}
                   onChange={(e) => {
                     setPageSize(Number(e.target.value));
@@ -448,87 +538,88 @@ export function LedgerPage() {
             }
           }
         }}
-        title="Ledger Entry 审计详情"
-        description={selectedRow ? `记录于 ${formatDateTime(selectedRow.created_at)}` : undefined}
+        title="消费明细"
+        description={selectedRow ? formatDateTime(selectedRow.created_at) : undefined}
       >
         {selectedRow ? (
           <div className="space-y-4 text-xs">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-2">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[11px] text-slate-400">Request ID</div>
-                <div className="font-mono text-slate-900 break-all">{selectedRow.request_id}</div>
+                <div className="text-[var(--text-muted)]">Request ID</div>
+                <div className="font-mono text-[var(--text-primary)] break-all mt-0.5">
+                  {selectedRow.request_id}
+                </div>
               </div>
               <CopyButton value={selectedRow.request_id} />
             </div>
 
             {selectedRow.usage_estimated ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-900 leading-relaxed">
-                <strong>usage_estimated = true</strong>：上游未返回结构化{" "}
-                <code>usage</code>（或流式途中异常中断），网关按输入字节与输出字符启发性估算结算，并已同步核销 Tenant 配额。
+              <div className="rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-[var(--status-warn)]">
+                本次 Token 数为上游缺省用量时的估算结算结果。
               </div>
             ) : null}
 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 m-0">
               <div>
-                <dt className="text-slate-400">Tenant</dt>
-                <dd className="mt-0.5 font-medium text-slate-900 m-0">
+                <dt className="text-[var(--text-muted)]">租户</dt>
+                <dd className="mt-0.5 font-medium text-[var(--text-primary)] m-0">
                   {selectedRow.tenant_name || selectedRow.tenant_id}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">Virtual Key</dt>
-                <dd className="mt-0.5 font-mono text-slate-900 m-0">
+                <dt className="text-[var(--text-muted)]">虚拟密钥</dt>
+                <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
                   {selectedRow.virtual_key_name} ({selectedRow.key_prefix})
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">逻辑 Model</dt>
-                <dd className="mt-0.5 font-mono text-slate-900 m-0">
-                  {selectedRow.model_name || "— (未解析)"}
+                <dt className="text-[var(--text-muted)]">逻辑模型</dt>
+                <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
+                  {selectedRow.model_name || "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">命中 Channel</dt>
-                <dd className="mt-0.5 text-slate-900 m-0">
-                  {selectedRow.channel_name || "— (路由前置失败)"}
+                <dt className="text-[var(--text-muted)]">命中渠道</dt>
+                <dd className="mt-0.5 text-[var(--text-primary)] m-0">
+                  {selectedRow.channel_name || "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">入站接口</dt>
-                <dd className="mt-0.5 font-mono text-slate-900 m-0">
-                  {selectedRow.endpoint} ({selectedRow.stream ? "SSE" : "非流式"})
+                <dt className="text-[var(--text-muted)]">请求入口</dt>
+                <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
+                  {selectedRow.endpoint} ({selectedRow.stream ? "SSE" : "Sync"})
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">上游模型</dt>
-                <dd className="mt-0.5 font-mono text-slate-900 m-0">
+                <dt className="text-[var(--text-muted)]">上游模型</dt>
+                <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
                   {selectedRow.upstream_model || "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">Input / Output / Total</dt>
-                <dd className="mt-0.5 font-semibold tabular-nums text-slate-900 m-0">
+                <dt className="text-[var(--text-muted)]">输入 / 输出 / 总计</dt>
+                <dd className="mt-0.5 font-semibold font-mono tabular-nums text-[var(--text-primary)] m-0">
                   {formatNumber(selectedRow.input_tokens)} /{" "}
                   {formatNumber(selectedRow.output_tokens)} /{" "}
                   {formatNumber(selectedRow.total_tokens)}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">TTFT / 总耗时</dt>
-                <dd className="mt-0.5 tabular-nums text-slate-900 m-0">
+                <dt className="text-[var(--text-muted)]">TTFT / 总耗时</dt>
+                <dd className="mt-0.5 font-mono tabular-nums text-[var(--text-primary)] m-0">
                   {selectedRow.stream ? formatMs(selectedRow.ttft_ms) : "—"} /{" "}
                   {formatMs(selectedRow.duration_ms)}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">HTTP 状态码</dt>
+                <dt className="text-[var(--text-muted)]">HTTP 状态</dt>
                 <dd className="mt-0.5 m-0">
                   <HttpStatusBadge status={selectedRow.http_status} />
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">错误码</dt>
-                <dd className="mt-0.5 font-mono text-red-700 m-0">
+                <dt className="text-[var(--text-muted)]">错误码</dt>
+                <dd className="mt-0.5 font-mono text-[var(--status-err)] m-0">
                   {selectedRow.error_code || "—"}
                 </dd>
               </div>
