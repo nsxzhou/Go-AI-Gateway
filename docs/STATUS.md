@@ -23,7 +23,7 @@
 | `backend/migrations` & `cmd/migrate` | ✅ 已完成 | `00001_init.sql`（7 张核心表与索引）及迁移 CLI，已在 Docker PG 17 实测幂等可重复执行 | 后续按 v2.0 需求增量追加迁移 |
 | `backend/internal/telemetry` | ✅ 已完成 | 锁定 `semconv/v1.37.0/genaiconv` 导出 4 个 OTel GenAI Histogram（自定义桶边界、`WithoutScopeInfo`/`WithoutTargetInfo`）及 `gateway_*` 无锁 Collector、可选 Bearer 鉴权与 `-race` 单测 | — |
 | `backend/internal/webui` | ✅ 已完成 | `embed_webui` / `!embed_webui` 双 Build Tag 隔离、`SPAHandler`（`/assets/*` 强缓存 + `index.html` `no-cache`）与保留 `/v1`/`/admin/v1` JSON 404 路由守卫单测 | — |
-| `frontend/` | ✅ 已完成 | `pnpm` + React 19 + TS 6 + Vite 8 + Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core`；`/login`、五大业务页面、增量 SSE 解析、操作错误反馈与 Vitest 18 项单测；通过 Lint/TSC/Test/Build 与生产 Nginx 栈实测 | — |
+| `frontend/` | ✅ 已完成 | `pnpm` + React 19 + TS 6 + Vite 8 + Tailwind CSS v4 + `@tanstack/react-query` + `echarts/core`；`60px` 极窄导轨 + `⌘K` 全局命令跳转 + 暖纸钴蓝/中性炭灰双主题；7 大扁平工作区（总览、渠道、模型与路由、租户与配额、虚拟密钥、消费账本、全宽调试台）、全列表行内开关与 `sessionStorage` 钥匙串；通过 Typecheck/Lint/Vitest（11 文件 25 项单测）/Build 与视觉验收 | — |
 | `deploy/` & CI | ✅ 已完成 | 本地 `docker-compose.yml`（PG 17 + Redis 7）+ 生产 `docker-compose.prod.yml`、`Dockerfile.backend`、`Dockerfile.frontend`、`nginx.conf`（`/v1/` 关闭缓冲、屏蔽外部 `/metrics` & `/debug/`）与 `.github/workflows/ci.yml` | — |
 | `bench/` | ✅ 已完成 | 独立 `bench/go.mod`、`mock-upstream`（`500ms` TTFT + `20ms` chunk）、`baseline-fastapi`（`uvicorn --workers 2` + 相同 Lua/PG 热路径）、容器化 `runner`（`200/500/1000` 阶梯、双协议、200 路断连归零与 50 租约过期回收 100%）与 `docker-compose.bench.yml` | — |
 

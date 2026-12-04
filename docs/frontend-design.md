@@ -28,29 +28,31 @@
 
 ---
 
-## 3. 五大核心页面与信息架构
+## 3. 七大核心工作区与信息架构
 
 | 路由路径 | 页面模块 | 核心数据来源 | 关键交互与状态要求 |
 | :--- | :--- | :--- | :--- |
-| `/dashboard` | **监控总览** | `GET /admin/v1/dashboard/summary` | 展示时间窗切换（`1h`/`24h`/`7d`）、请求吞吐与成功率、TTFT / P95 / P99 延迟曲线、Token 细分用量汇总、各 `Channel` 实时熔断状态灯 |
-| `/tenants` | **租户与密钥管理** | `/admin/v1/tenants` & `/admin/v1/virtual-keys` | 创建/编辑 `Tenant` 配额池（总额度、TPM 上限、单次上限）；签发/禁用/吊销 `Virtual Key`，绑定允许的模型白名单与单 Key 限流；**明文密钥仅在创建弹窗展示一次并附带一键复制与安全提示** |
-| `/routing` | **模型与渠道路由** | `/admin/v1/models`、`/admin/v1/channels`、`/admin/v1/routes` | 管理逻辑 `Model` 启用状态；增删改 `Channel`（上游地址、`protocol_mode`、AES 加密掩码密钥显示）；配置 `Model -> []Route -> Channel` 优先级、权重与 `upstream_model` 映射；提供熔断器“手动重置”操作按钮 |
-| `/ledger` | **消费账本与审计** | `GET /admin/v1/ledger` | 按 `Tenant`、`Virtual Key`、`Model`、状态码、时间范围多维分页筛选；突出展示 `usage_estimated` 估算标识、Token 细分用量、TTFT、总耗时与错误码明细；明确提示不存储 Prompt 原文 |
-| `/playground` | **双协议 SSE 调试台** | `POST /v1/chat/completions` & `POST /v1/responses` | 顶部支持切换 `Chat Completions` vs `Responses API`、选择逻辑 `Model`、输入 `Virtual Key`、配置 `max_tokens`/`max_output_tokens` 与 `stream` 开关；实时流式展示响应内容、TTFT、Token 结算明细及带内 Error 帧捕获 |
+| `/dashboard` | **总览** | `GET /admin/v1/dashboard/summary`、`GET /admin/v1/models` | 展示时间窗切换（`1h`/`24h`/`7d`）、冷启动 3 步向导（已配置后自动隐藏）、一体化四格指标条、流量/延迟趋势图及 `Channel` 实时熔断矩阵（含行内启停开关与重置按钮） |
+| `/channels` | **渠道** | `/admin/v1/channels`、`/admin/v1/routes` | 独立管理上游渠道：支持名称/URL 搜索、状态分层筛选、行内启停 `Switch`、密钥掩码、绑定路由计数跳转 `/routing?channel_id=...` 与手动重置熔断 |
+| `/routing` | **模型与路由** | `/admin/v1/models`、`/admin/v1/channels`、`/admin/v1/routes` | 左侧可搜索逻辑 `Model` 列表与行内启停开关；右侧按 `Priority` 升序阶梯展示 `Route` 与权重占比条，支持多 `Channel` 批量绑定及行内启停/移除（兼容旧 `/routing?tab=channels` 重定向至 `/channels`） |
+| `/tenants` | **租户与配额** | `/admin/v1/tenants`、`/admin/v1/virtual-keys` | 独立管理 `Tenant` 配额池：搜索与状态筛选、用量进度条、行内启停开关、额度快捷预设与显式不限开关（`total_quota_tokens: null`），支持跳转 `/keys?tenant_id=...` |
+| `/keys` | **虚拟密钥** | `/admin/v1/virtual-keys`、`/admin/v1/tenants`、`/admin/v1/models` | 全局视角管理所有 `Virtual Key`：按名称/前缀/租户/状态多维筛选、行内启停、模型白名单搜索勾选、不可逆软吊销确认、签发后一次性明文展示并写入标签页级 `sessionStorage` 钥匙串 |
+| `/ledger` | **消费账本** | `GET /admin/v1/ledger` | 按租户、虚拟密钥、模型、HTTP 状态与时间范围分页筛选；点击行滑出详情抽屉，保留 `usage_estimated` 估算标识、TTFT/总耗时与 `Request ID` 一键复制 |
+| `/playground` | **调试台** | `POST /v1/chat/completions` & `POST /v1/responses` & `GET /v1/models` | 顶部紧凑控制条（`sessionStorage` 多密钥切换、输入 Key 防抖自动同步 `/v1/models`、协议与流式开关）；全宽对话工作区附单行遥测条与 `AbortController` 实时中断；参数与原始 SSE 帧检查器按需折叠展开 |
 
 ---
 
-## 4. UI 设计定稿与交互落地（第 5 阶段已定稿回填）
+## 4. UI 视觉系统与交互落地（已升级定稿）
 
-> **设计备忘**：第 5 阶段已完成全部控制台界面设计与联调落地，详细决策背景与工程防坑参见 [.agents/notes/frontend-console-and-playground-design.md](../.agents/notes/frontend-console-and-playground-design.md)。
+### 4.1 视觉与组件体系
+- **空间布局骨架（Slim-Rail Precision Layout）**：桌面端采用 `60px` 极窄左侧图标导轨（Radix Tooltip 悬停标签，移动端自动切换抽屉菜单）+ `54px` 吸顶顶栏（含页面标题、`⌘K` / `Ctrl+K` 全局命令跳转面板、`/readyz` 运行状态胶囊、主题切换与退出登录）。
+- **双主题配色令牌**：基于 CSS 变量支持 **Light / Dark 一键切换**（持久化于 `localStorage("gw.console.theme")`，默认浅色）：
+  - **Light（暖纸钴蓝 `02-A`）**：暖浅纸底（`#FAF9F6`）、导轨（`#F4F2EC`）、纯白工作面（`#FFFFFF`）、墨黑文字（`#141413`）与钴蓝主强调（`#2563EB`）；
+  - **Dark（中性炭灰 `02-C`）**：中性炭灰底（`#131316`）、导轨（`#18181B`）、抬升面板（`#1B1B1F`）、高对比灰白文字（`#F4F4F5`）与系统蓝强调（`#2563EB` / `#60A5FA`）。
+- **去解释化与领域一致性**：界面剔除所有底层技术原理说明段落，保持首屏即核心工作区；采用精炼中文主标签并严格遵守 [GLOSSARY.md](../GLOSSARY.md) 领域语义边界（禁止混用 `_Avoid_` 同义词）。
+- **技术栈与表单防缩放**：`React 19` + `TypeScript` + `Vite` + `Tailwind CSS v4` + `lucide-react` + `@radix-ui/react-dialog` / `tooltip` + `@tanstack/react-query` + 按需 `echarts/core` + `react-markdown`；移动端输入控件采用 `16px` 基准字号防止 iOS 聚焦自动缩放，全站保持 `tabular-nums` 等宽数字与 WCAG AA 对比度。
 
-### 4.1 已锁定的视觉与组件决策
-- **审美风格与主题基调**：**高精密浅色工程控制台（Precision Light-First Infra Console）**，冷灰白层叠底色（`#f8fafc` / `#ffffff`）、1px 细腻边框（`#e2e8f0`）、全站数字采用 `tabular-nums`、等宽展示 `Request ID` 与密钥前缀，以及高对比度三态熔断色阶（`Closed` 翠绿 / `Half-Open` 琥珀 / `Open` 朱红），并通过 CSS 变量令牌预留未来主题扩展。
-- **UI 组件与图表库选型**：**Tailwind CSS v4（`@tailwindcss/vite`）+ `lucide-react` + 轻量 Radix UI 无头原语（`Dialog`/`Tooltip`）+ `@tanstack/react-query`（控制面服务端状态缓存与失效）+ 按需裁剪 `echarts/core`（`ResizeObserver` 懒加载封装）+ `react-markdown` / `remark-gfm`**；单元测试采用 **Vitest + React Testing Library (`jsdom`)**。
-- **全局布局与文案规范**：**左侧可折叠侧边栏 + 顶部状态栏（含页面标题、30s 轮询 `GET /readyz` 就绪徽章、管理员身份与登出）+ 右侧 Slide-over 详情/编辑抽屉**；采用中文界面文案并严格保留 [GLOSSARY.md](../GLOSSARY.md) 标准英文领域词汇。
-
-### 4.2 已落地的交互与安全清单
-1. **完备的状态反馈**：全部列表与图表配备骨架屏（`SkeletonRows`）、空状态引导（`EmptyState`）、错误重试条（`ErrorBanner`）及异步提交防连击锁定态（`Button loading`）；
-2. **控制面与数据面 401 隔离**：`POST /admin/v1/auth/login`、`GET /admin/v1/auth/me` 与 `/v1/*` Playground 均与管理员全局 401 登出拦截器完全隔离；
-3. **密钥与三态空值 UX**：`Virtual Key` 签发后弹出“仅此一次明文展示”锁闭模态框（带入 Playground 仅写入标签页 `sessionStorage`）；`Tenant` 与 `Virtual Key` 表单显式开关区分省略与 `null`（`total_quota_tokens` / `expires_at`）；编辑 `Channel` 时 `api_key` 留空不提交以保留密文；
-4. **Playground 流式质感**：Safe Markdown 代码块渲染、增量 `TTFT` / 总耗时 / 帧计数遥测、带内错误帧横幅、`AbortController` 实时中断以及“带高亮跳转 Ledger 详情抽屉”闭环。
+### 4.2 交互与安全边界清单
+1. **完备状态反馈**：全列表支持骨架屏（`SkeletonRows`）、空状态引导（`EmptyState`）、错误重试条（`ErrorBanner`）、操作结果提示条（`ActionNotice`）及异步提交锁定态；
+2. **控制面与数据面 401 隔离**：`POST /admin/v1/auth/login`、`GET /admin/v1/auth/me` 与 `/v1/*` Playground 请求与管理员全局 401 登出拦截器完全隔离；
+3. **密钥与三态空值安全**：`Virtual Key` 明文仅在签发弹窗展示一次，Playground 多密钥钥匙串严格限定存储在标签页 `sessionStorage`（`gw.playground.keys.v1`），绝不落盘 `localStorage`；`Tenant.total_quota_tokens` 与 `VirtualKey.expires_at` 显式区分 `null`；编辑 `Channel` 时 `api_key` 留空不提交以保留密文。

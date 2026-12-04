@@ -11,7 +11,7 @@
 - **Token 感知三阶段分布式准入**：基于 Redis Lua（`Reserve -> Commit -> Expire`）实现原子化 TPM 令牌桶与长期总配额预扣、有界过期租约清扫（单次最多 32 条），支持 Redis 异常时 Fail-Open + `1/N` 本地降级与异步 PostgreSQL 账本结算。
 - **零泄漏 SSE 流控与分级优雅停机**：基于标准库 `net/http` + Gin、`http.ResponseController`、`Unwrap()` 包装链、`sync.Pool` 缓冲复用，以及基于 `http.Server.BaseContext` 注入的只读排水信号实现长短连接无损停机。
 - **多上游路由与三态熔断**：支持逻辑 `Model -> []Route -> Channel` 优先级与权重路由、指数退避重试及三态熔断器，严守“首字节前可故障转移、首字节后只发带内错误帧”。
-- **精致前后端分离控制台**：`frontend/` 基于 React + TypeScript + Vite 构建单管理员控制面（极窄图标导轨 + `⌘K` 命令面板 + Light/Dark 双主题，覆盖总览、渠道、模型与路由、租户与配额、虚拟密钥、消费账本及全宽双协议 SSE 调试台），支持分离容器部署或单二进制内嵌演示。
+- **高可用前后端分离控制台**：`frontend/` 基于 React + TypeScript + Vite 构建单管理员控制面（极窄图标导轨 + `⌘K` 命令面板 + Light/Dark 双主题，覆盖总览、渠道、模型与路由、租户与配额、虚拟密钥、消费账本及全宽双协议 SSE 调试台），支持分离容器部署或单二进制内嵌演示。
 - **标准可观测与可复现基准**：暴露锁定版本的 OpenTelemetry GenAI 标准指标（`/metrics`），在 `bench/` 中提供确定性双协议 SSE Mock 上游与等价 Python FastAPI 异步对照服务。
 
 ## 当前仓库结构
