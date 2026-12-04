@@ -29,3 +29,6 @@ bench/results/
 __pycache__/
 *.pyc
 *.log
+
+# 设计探索产物（oil-ui 生成的 HTML 方案与截图）
+.oil-ui/
