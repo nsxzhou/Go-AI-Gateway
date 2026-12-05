@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
 import type { CircuitState, ProtocolMode, TenantStatus, VirtualKeyStatus } from "../../api/types";
+import {
+  CIRCUIT_STATE_LABELS,
+  PROTOCOL_MODE_LABELS,
+  TENANT_STATUS_LABELS,
+  VIRTUAL_KEY_STATUS_LABELS,
+} from "../../lib/domainCopy";
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
@@ -42,19 +48,19 @@ export function CircuitStateBadge({ state }: { state: CircuitState }) {
     case "closed":
       return (
         <Badge tone="success" dot>
-          正常
+          {CIRCUIT_STATE_LABELS.closed}
         </Badge>
       );
     case "half_open":
       return (
         <Badge tone="warning" dot>
-          半开探测
+          {CIRCUIT_STATE_LABELS.half_open}
         </Badge>
       );
     case "open":
       return (
         <Badge tone="danger" dot>
-          已熔断
+          {CIRCUIT_STATE_LABELS.open}
         </Badge>
       );
   }
@@ -63,11 +69,11 @@ export function CircuitStateBadge({ state }: { state: CircuitState }) {
 export function TenantStatusBadge({ status }: { status: TenantStatus }) {
   return status === "active" ? (
     <Badge tone="success" dot>
-      启用
+      {TENANT_STATUS_LABELS.active}
     </Badge>
   ) : (
     <Badge tone="neutral" dot>
-      停用
+      {TENANT_STATUS_LABELS.disabled}
     </Badge>
   );
 }
@@ -76,32 +82,32 @@ export function VirtualKeyStatusBadge({ status }: { status: VirtualKeyStatus }) 
   if (status === "active") {
     return (
       <Badge tone="success" dot>
-        启用
+        {VIRTUAL_KEY_STATUS_LABELS.active}
       </Badge>
     );
   }
   if (status === "disabled") {
     return (
       <Badge tone="warning" dot>
-        停用
+        {VIRTUAL_KEY_STATUS_LABELS.disabled}
       </Badge>
     );
   }
   return (
     <Badge tone="danger" dot>
-      已吊销
+      {VIRTUAL_KEY_STATUS_LABELS.revoked}
     </Badge>
   );
 }
 
 export function ProtocolModeBadge({ mode }: { mode: ProtocolMode }) {
   if (mode === "dual") {
-    return <Badge tone="info">双协议</Badge>;
+    return <Badge tone="info">{PROTOCOL_MODE_LABELS.dual}</Badge>;
   }
   if (mode === "responses_only") {
-    return <Badge tone="neutral">仅 Responses</Badge>;
+    return <Badge tone="neutral">{PROTOCOL_MODE_LABELS.responses_only}</Badge>;
   }
-  return <Badge tone="neutral">仅 Chat</Badge>;
+  return <Badge tone="neutral">{PROTOCOL_MODE_LABELS.chat_completions_only}</Badge>;
 }
 
 export function HttpStatusBadge({ status }: { status: number }) {
