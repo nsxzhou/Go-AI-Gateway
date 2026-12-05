@@ -58,7 +58,7 @@ type Envelope[T any] struct {
 	Data T `json:"data"`
 }
 
-// PaginationMeta matches docs/subsystems/data-model-and-api.md.
+// PaginationMeta carries pagination totals for list endpoints.
 type PaginationMeta struct {
 	Total    int64 `json:"total"`
 	Page     int   `json:"page"`

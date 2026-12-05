@@ -1,4 +1,4 @@
-/** Standard response envelopes matching docs/subsystems/data-model-and-api.md */
+/** Standard response envelopes aligned with backend/internal/admin/types.go */
 
 export interface ApiEnvelope<T> {
   data: T;
