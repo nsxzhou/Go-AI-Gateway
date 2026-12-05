@@ -138,16 +138,17 @@ export function LedgerPage() {
     <div className="space-y-4">
       {ledgerQuery.isError ? (
         <ErrorBanner
-          title="账本查询失败"
+          title="日志查询失败"
           message={ledgerQuery.error instanceof Error ? ledgerQuery.error.message : "请求异常"}
           onRetry={() => void ledgerQuery.refetch()}
         />
       ) : null}
 
       {highlightMissing ? (
-        <div className="gw-surface rounded-[9px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="gw-notice-in gw-surface rounded-[var(--radius-md)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-[var(--text-secondary)]">
-            未在当前页定位到请求 <code className="font-mono text-[var(--text-primary)]">{highlightRequestId}</code>
+            未在当前页定位到请求{" "}
+            <code className="font-mono text-[var(--text-primary)]">{highlightRequestId}</code>
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -165,9 +166,9 @@ export function LedgerPage() {
         </div>
       ) : null}
 
-      <section className="gw-surface rounded-[10px] overflow-hidden">
+      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden">
         {/* Compact Filter Bar */}
-        <div className="p-4 border-b border-[var(--border-subtle)] space-y-3">
+        <div className="p-4 border-b border-[var(--border-hairline)] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 flex-1">
               <SelectInput
@@ -189,7 +190,7 @@ export function LedgerPage() {
               </SelectInput>
 
               <SelectInput
-                aria-label="按虚拟密钥筛选"
+                aria-label="按访问密钥筛选"
                 className="!h-8 sm:!text-xs"
                 value={virtualKeyId}
                 onChange={(e) => {
@@ -212,7 +213,7 @@ export function LedgerPage() {
                   setModelQuery(next);
                   setPage(1);
                 }}
-                placeholder="逻辑模型 / 上游模型"
+                placeholder="对外模型 / 重定向模型"
               />
 
               <div className="flex items-center gap-2">
@@ -227,7 +228,7 @@ export function LedgerPage() {
                 >
                   <option value="">全部状态码</option>
                   <option value="2xx">2xx 成功</option>
-                  <option value="4xx">4xx 客户端异常</option>
+                  <option value="4xx">4xx 请求异常</option>
                   <option value="5xx">5xx 上游/网关异常</option>
                   <option value="custom">自定义状态码</option>
                 </SelectInput>
@@ -313,8 +314,8 @@ export function LedgerPage() {
           </div>
         ) : rows.length === 0 ? (
           <EmptyState
-            icon={<ReceiptText className="h-7 w-7" />}
-            title="暂无匹配的消费账本记录"
+            icon={<ReceiptText className="h-6 w-6" />}
+            title="暂无匹配的调用日志"
             action={
               (tenantId || virtualKeyId || modelQuery || statusPreset || timePreset !== "all") ? (
                 <Button variant="secondary" size="sm" onClick={resetFilters}>
@@ -325,19 +326,19 @@ export function LedgerPage() {
           />
         ) : isMobile ? (
           <>
-            <div className="divide-y divide-[var(--border-subtle)]">
+            <div className="divide-y divide-[var(--border-hairline)]">
               {rows.map((row) => (
                 <div
                   key={row.id}
                   onClick={() => setManualSelectedRow(row)}
-                  className="p-4 space-y-2 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  className="p-4 space-y-2 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors duration-120"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="font-mono text-xs font-semibold text-[var(--text-primary)] truncate">
                         {row.model_name || "—"}
                       </span>
-                      <Badge tone="neutral">{row.stream ? "SSE" : "Sync"}</Badge>
+                      <Badge tone="neutral">{row.stream ? "流式" : "非流式"}</Badge>
                     </div>
                     <HttpStatusBadge status={row.http_status} />
                   </div>
@@ -363,7 +364,7 @@ export function LedgerPage() {
                 </div>
               ))}
             </div>
-            <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+            <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-well)]/55 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
               <div className="tabular-nums">
                 共 <strong>{formatNumber(meta.total)}</strong> 条 · 第 {meta.page} / {totalPages} 页
               </div>
@@ -394,17 +395,17 @@ export function LedgerPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">时间 / Request ID</th>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">请求时间 / Request ID</th>
                     <th className="py-2.5 px-4 font-semibold whitespace-nowrap">租户 / 密钥</th>
                     <th className="py-2.5 px-4 font-semibold whitespace-nowrap">接口与模型</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">命中渠道</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Token 结算</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">TTFT / 耗时</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">路由渠道</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Token 用量</th>
+                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">首字 / 总耗时</th>
                     <th className="py-2.5 px-4 font-semibold whitespace-nowrap">状态</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
+                <tbody className="divide-y divide-[var(--border-hairline)]">
                   {rows.map((row) => {
                     const isHighlighted =
                       highlightRequestId !== "" && row.request_id === highlightRequestId;
@@ -412,9 +413,9 @@ export function LedgerPage() {
                       <tr
                         key={row.id}
                         onClick={() => setManualSelectedRow(row)}
-                        className={`cursor-pointer transition-colors ${
+                        className={`cursor-pointer transition-colors duration-120 ${
                           isHighlighted
-                            ? "bg-[var(--accent-brand-soft)]"
+                            ? "bg-[var(--accent-brand-soft)] shadow-[inset_3px_0_0_var(--accent-brand)]"
                             : "hover:bg-[var(--bg-surface-hover)]"
                         }`}
                       >
@@ -439,7 +440,7 @@ export function LedgerPage() {
                             <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
                               {row.model_name || "—"}
                             </span>
-                            <Badge tone="neutral">{row.stream ? "SSE" : "Sync"}</Badge>
+                            <Badge tone="neutral">{row.stream ? "流式" : "非流式"}</Badge>
                           </div>
                           <div className="text-xs font-mono text-[var(--text-muted)] break-all">
                             {row.endpoint}
@@ -454,12 +455,11 @@ export function LedgerPage() {
                             <span className="text-xs font-semibold font-mono text-[var(--text-primary)]">
                               {formatNumber(row.total_tokens)}
                             </span>
-                            {row.usage_estimated ? (
-                              <Badge tone="warning">≈ 估算</Badge>
-                            ) : null}
+                            {row.usage_estimated ? <Badge tone="warning">估算</Badge> : null}
                           </div>
                           <div className="text-xs text-[var(--text-muted)] whitespace-nowrap">
-                            入 {formatNumber(row.input_tokens)} · 出 {formatNumber(row.output_tokens)}
+                            输入 {formatNumber(row.input_tokens)} · 输出{" "}
+                            {formatNumber(row.output_tokens)}
                           </div>
                         </td>
                         <td className="py-3 px-4 tabular-nums text-xs text-[var(--text-secondary)] whitespace-nowrap font-mono">
@@ -482,7 +482,7 @@ export function LedgerPage() {
             </div>
 
             {/* Pagination footer */}
-            <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+            <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-well)]/55 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
               <div className="tabular-nums">
                 共 <strong>{formatNumber(meta.total)}</strong> 条 · 第 {meta.page} / {totalPages} 页
               </div>
@@ -538,12 +538,12 @@ export function LedgerPage() {
             }
           }
         }}
-        title="消费明细"
+        title="请求详情"
         description={selectedRow ? formatDateTime(selectedRow.created_at) : undefined}
       >
         {selectedRow ? (
           <div className="space-y-4 text-xs">
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 flex items-center justify-between gap-2">
+            <div className="rounded-[var(--radius-sm)] gw-well p-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[var(--text-muted)]">Request ID</div>
                 <div className="font-mono text-[var(--text-primary)] break-all mt-0.5">
@@ -554,12 +554,12 @@ export function LedgerPage() {
             </div>
 
             {selectedRow.usage_estimated ? (
-              <div className="rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-[var(--status-warn)]">
-                本次 Token 数为上游缺省用量时的估算结算结果。
+              <div className="rounded-[var(--radius-sm)] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-[var(--status-warn)]">
+                本次 Token 数为上游未返回用量时的估算值。
               </div>
             ) : null}
 
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 m-0">
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 m-0 pt-1">
               <div>
                 <dt className="text-[var(--text-muted)]">租户</dt>
                 <dd className="mt-0.5 font-medium text-[var(--text-primary)] m-0">
@@ -567,31 +567,31 @@ export function LedgerPage() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">虚拟密钥</dt>
+                <dt className="text-[var(--text-muted)]">访问密钥</dt>
                 <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
                   {selectedRow.virtual_key_name} ({selectedRow.key_prefix})
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">逻辑模型</dt>
+                <dt className="text-[var(--text-muted)]">对外模型</dt>
                 <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
                   {selectedRow.model_name || "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">命中渠道</dt>
+                <dt className="text-[var(--text-muted)]">路由渠道</dt>
                 <dd className="mt-0.5 text-[var(--text-primary)] m-0">
                   {selectedRow.channel_name || "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">请求入口</dt>
+                <dt className="text-[var(--text-muted)]">调用接口</dt>
                 <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
-                  {selectedRow.endpoint} ({selectedRow.stream ? "SSE" : "Sync"})
+                  {selectedRow.endpoint} ({selectedRow.stream ? "流式" : "非流式"})
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">上游模型</dt>
+                <dt className="text-[var(--text-muted)]">重定向模型</dt>
                 <dd className="mt-0.5 font-mono text-[var(--text-primary)] m-0">
                   {selectedRow.upstream_model || "—"}
                 </dd>
@@ -605,7 +605,7 @@ export function LedgerPage() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">TTFT / 总耗时</dt>
+                <dt className="text-[var(--text-muted)]">首字 / 总耗时</dt>
                 <dd className="mt-0.5 font-mono tabular-nums text-[var(--text-primary)] m-0">
                   {selectedRow.stream ? formatMs(selectedRow.ttft_ms) : "—"} /{" "}
                   {formatMs(selectedRow.duration_ms)}

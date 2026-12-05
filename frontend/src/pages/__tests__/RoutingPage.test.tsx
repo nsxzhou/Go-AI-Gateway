@@ -112,11 +112,11 @@ describe("RoutingPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("Priority 0")).toBeInTheDocument();
+    expect(await screen.findByText("优先级 0")).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText("25%")).toBeInTheDocument();
-    expect(screen.getByText("自动适配 Responses")).toBeInTheDocument();
-    expect(screen.getByText("Half-Open")).toBeInTheDocument();
+    expect(screen.getByText("自动转换 Responses")).toBeInTheDocument();
+    expect(screen.getByText("半开探测")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "绑定渠道" }));
     await user.click(await screen.findByRole("button", { name: /确认绑定 \(1\)/ }));
@@ -183,8 +183,8 @@ describe("RoutingPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText('渠道 "backup-relay" 尚未关联逻辑模型')).toBeInTheDocument();
-    expect(screen.queryByText("Priority 0")).not.toBeInTheDocument();
+    expect(await screen.findByText('渠道 "backup-relay" 尚未关联模型')).toBeInTheDocument();
+    expect(screen.queryByText("优先级 0")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "绑定到 gpt-4o-mini" }));
     await user.click(await screen.findByRole("button", { name: /确认绑定 \(1\)/ }));

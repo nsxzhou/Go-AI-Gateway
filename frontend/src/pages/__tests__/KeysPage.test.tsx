@@ -73,13 +73,13 @@ describe("KeysPage", () => {
 
     renderKeysPage();
 
-    await user.click(await screen.findByRole("button", { name: "签发密钥" }));
+    await user.click(await screen.findByRole("button", { name: "新建密钥" }));
     await user.type(await screen.findByLabelText(/密钥名称/), "dev-key");
-    await user.click(screen.getByRole("button", { name: "确认签发" }));
+    await user.click(screen.getByRole("button", { name: "确认创建" }));
 
     expect(await screen.findByText("gw-vk-secret-one-time-plaintext")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /带入调试台/ }));
+    await user.click(screen.getByRole("button", { name: /前往测试/ }));
 
     expect(window.sessionStorage.getItem("gw.playground.virtual_key")).toBe(
       "gw-vk-secret-one-time-plaintext",

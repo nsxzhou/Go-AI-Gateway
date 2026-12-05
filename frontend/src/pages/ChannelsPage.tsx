@@ -113,7 +113,7 @@ export function ChannelsPage() {
       const baseUrl = cBaseUrl.trim();
       const apiKey = cApiKey.trim();
       if (!name) throw new Error("请输入渠道名称");
-      if (!baseUrl) throw new Error("请输入 Base URL");
+      if (!baseUrl) throw new Error("请输入接口地址");
       if (editingChannel) {
         return updateChannel(editingChannel.id, {
           name,
@@ -123,7 +123,7 @@ export function ChannelsPage() {
           enabled: cEnabled,
         });
       }
-      if (!apiKey) throw new Error("请填写上游 API Key");
+      if (!apiKey) throw new Error("请填写上游接入密钥");
       return createChannel({
         name,
         base_url: baseUrl,
@@ -244,13 +244,13 @@ export function ChannelsPage() {
       {actionMsg ? <ActionNotice tone={actionMsg.tone} text={actionMsg.text} /> : null}
 
       {/* Main Operations Sheet */}
-      <section className="gw-surface rounded-[10px] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <SearchInput
               value={searchQuery}
               onChange={setSearchQuery}
-              placeholder="搜索渠道名称或 Base URL..."
+              placeholder="搜索渠道名称或接口地址..."
               ariaLabel="搜索渠道"
               className="w-full sm:w-64"
             />
@@ -262,7 +262,7 @@ export function ChannelsPage() {
                 { value: "all", label: "全部", count: counts.all },
                 { value: "healthy", label: "正常", count: counts.healthy },
                 { value: "tripped", label: "熔断", count: counts.tripped },
-                { value: "disabled", label: "已禁用", count: counts.disabled },
+                { value: "disabled", label: "已停用", count: counts.disabled },
               ]}
             />
           </div>
@@ -283,12 +283,12 @@ export function ChannelsPage() {
           </div>
         ) : filteredChannels.length === 0 ? (
           <EmptyState
-            icon={<Server className="h-7 w-7" />}
-            title={channels.length === 0 ? "尚未配置上游渠道" : "没有匹配的渠道"}
+            icon={<Server className="h-6 w-6" />}
+            title={channels.length === 0 ? "尚未添加上游渠道" : "没有匹配的渠道"}
             action={
               channels.length === 0 ? (
                 <Button variant="primary" size="sm" onClick={openCreate}>
-                  新建首个渠道
+                  添加首个渠道
                 </Button>
               ) : (
                 <Button
@@ -305,7 +305,7 @@ export function ChannelsPage() {
             }
           />
         ) : isMobile ? (
-          <div className="divide-y divide-[var(--border-subtle)]">
+          <div className="divide-y divide-[var(--border-hairline)]">
             {filteredChannels.map((ch) => {
               const routeCount = routeCountByChannel.get(ch.id) ?? 0;
               return (
@@ -332,8 +332,8 @@ export function ChannelsPage() {
                     <ProtocolModeBadge mode={ch.protocol_mode} />
                     <CircuitStateBadge state={ch.circuit_state} />
                     <Link to={`/routing?channel_id=${encodeURIComponent(ch.id)}`}>
-                      <Badge tone="neutral" className="tabular-nums">
-                        {routeCount} 条路由 →
+                      <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
+                        {routeCount} 条线路 →
                       </Badge>
                     </Link>
                     {ch.circuit_state === "open" ? (
@@ -372,21 +372,24 @@ export function ChannelsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
-                  <th className="py-2.5 px-4 font-semibold">渠道与上游地址</th>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
+                  <th className="py-2.5 px-4 font-semibold">渠道名称 / 接口地址</th>
                   <th className="py-2.5 px-4 font-semibold">协议</th>
-                  <th className="py-2.5 px-4 font-semibold">密钥掩码</th>
-                  <th className="py-2.5 px-4 font-semibold">绑定路由</th>
-                  <th className="py-2.5 px-4 font-semibold">熔断状态</th>
+                  <th className="py-2.5 px-4 font-semibold">接入密钥</th>
+                  <th className="py-2.5 px-4 font-semibold">关联模型</th>
+                  <th className="py-2.5 px-4 font-semibold">健康状态</th>
                   <th className="py-2.5 px-4 font-semibold">启用</th>
                   <th className="py-2.5 px-4 font-semibold text-right">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
+              <tbody className="divide-y divide-[var(--border-hairline)]">
                 {filteredChannels.map((ch) => {
                   const routeCount = routeCountByChannel.get(ch.id) ?? 0;
                   return (
-                    <tr key={ch.id} className="hover:bg-[var(--bg-surface-hover)]">
+                    <tr
+                      key={ch.id}
+                      className="hover:bg-[var(--bg-surface-hover)] transition-colors duration-120"
+                    >
                       <td className="py-3 px-4">
                         <div className="font-semibold text-[var(--text-primary)]">{ch.name}</div>
                         <div className="text-xs font-mono text-[var(--text-muted)] truncate max-w-xs">
@@ -404,8 +407,8 @@ export function ChannelsPage() {
                           to={`/routing?channel_id=${encodeURIComponent(ch.id)}`}
                           className="inline-flex items-center"
                         >
-                          <Badge tone="neutral" className="tabular-nums hover:opacity-80">
-                            {routeCount} 条路由 →
+                          <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
+                            {routeCount} 条线路 →
                           </Badge>
                         </Link>
                       </td>
@@ -489,7 +492,7 @@ export function ChannelsPage() {
             />
           </Field>
 
-          <Field label="Base URL" htmlFor="channel-base-url" required>
+          <Field label="接口地址 (Base URL)" htmlFor="channel-base-url" required>
             <TextInput
               id="channel-base-url"
               value={cBaseUrl}
@@ -498,20 +501,20 @@ export function ChannelsPage() {
             />
           </Field>
 
-          <Field label="协议能力" htmlFor="channel-protocol" required>
+          <Field label="支持协议" htmlFor="channel-protocol" required>
             <SelectInput
               id="channel-protocol"
               value={cProtocolMode}
               onChange={(e) => setCProtocolMode(e.target.value as ProtocolMode)}
             >
-              <option value="dual">Dual（Chat Completions & Responses）</option>
-              <option value="chat_completions_only">Chat Only（Responses 自动转换）</option>
-              <option value="responses_only">Responses Only</option>
+              <option value="dual">双协议（Chat Completions & Responses）</option>
+              <option value="chat_completions_only">仅 Chat（自动转换 Responses）</option>
+              <option value="responses_only">仅 Responses</option>
             </SelectInput>
           </Field>
 
           <Field
-            label={editingChannel ? "上游密钥（留空保持不变）" : "上游密钥"}
+            label={editingChannel ? "上游接入密钥（留空保持不变）" : "上游接入密钥"}
             htmlFor="channel-api-key"
             hint={editingChannel ? editingChannel.api_key_mask : undefined}
             required={!editingChannel}
@@ -538,7 +541,7 @@ export function ChannelsPage() {
           {cFormError ? (
             <div
               role="alert"
-              className="rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="gw-notice-in rounded-[var(--radius-sm)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
             >
               {cFormError}
             </div>

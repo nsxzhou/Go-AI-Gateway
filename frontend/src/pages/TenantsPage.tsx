@@ -91,7 +91,7 @@ export function TenantsPage() {
       if (!trimmedName) throw new Error("请输入租户名称");
       const totalQuota = tUnlimited ? null : Number(tTotalQuota);
       if (!tUnlimited && (!Number.isInteger(totalQuota) || (totalQuota ?? -1) < 0)) {
-        throw new Error("长期总额度必须为非负整数");
+        throw new Error("总 Token 配额必须为非负整数");
       }
       const tpm = Number(tTpmLimit);
       if (!Number.isInteger(tpm) || tpm < 0) {
@@ -99,7 +99,7 @@ export function TenantsPage() {
       }
       const maxSingle = Number(tMaxSingle);
       if (!Number.isInteger(maxSingle) || maxSingle <= 0) {
-        throw new Error("单次请求上限必须大于 0");
+        throw new Error("单次最大 Token 必须大于 0");
       }
 
       if (editingTenant) {
@@ -209,8 +209,8 @@ export function TenantsPage() {
 
       {actionMsg ? <ActionNotice tone={actionMsg.tone} text={actionMsg.text} /> : null}
 
-      <section className="gw-surface rounded-[10px] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <SearchInput
               value={searchQuery}
@@ -226,7 +226,7 @@ export function TenantsPage() {
               options={[
                 { value: "all", label: "全部", count: counts.all },
                 { value: "active", label: "启用", count: counts.active },
-                { value: "disabled", label: "禁用", count: counts.disabled },
+                { value: "disabled", label: "停用", count: counts.disabled },
               ]}
             />
           </div>
@@ -247,7 +247,7 @@ export function TenantsPage() {
           </div>
         ) : filteredTenants.length === 0 ? (
           <EmptyState
-            icon={<Users className="h-7 w-7" />}
+            icon={<Users className="h-6 w-6" />}
             title={tenants.length === 0 ? "暂无租户" : "没有匹配的租户"}
             action={
               tenants.length === 0 ? (
@@ -269,7 +269,7 @@ export function TenantsPage() {
             }
           />
         ) : isMobile ? (
-          <div className="divide-y divide-[var(--border-subtle)]">
+          <div className="divide-y divide-[var(--border-hairline)]">
             {filteredTenants.map((tenant) => {
               const quotaTotal = tenant.total_quota_tokens;
               const pct =
@@ -297,13 +297,13 @@ export function TenantsPage() {
                         已用 {formatCompactTokens(tenant.used_quota_tokens)}
                       </span>
                       <span className="text-[var(--text-muted)]">
-                        {quotaTotal === null ? "不限总额度" : `上限 ${formatCompactTokens(quotaTotal)}`}
+                        {quotaTotal === null ? "不限总配额" : `上限 ${formatCompactTokens(quotaTotal)}`}
                       </span>
                     </div>
                     {quotaTotal !== null ? (
-                      <div className="h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-[var(--bg-well)] shadow-[var(--shadow-inset-well)] overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${
+                          className={`h-full rounded-full transition-[width] duration-300 ease-[var(--ease-out)] ${
                             pct >= 90 ? "bg-[var(--status-err)]" : "bg-[var(--accent-brand)]"
                           }`}
                           style={{ width: `${pct}%` }}
@@ -319,9 +319,9 @@ export function TenantsPage() {
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <Link to={`/keys?tenant_id=${encodeURIComponent(tenant.id)}`}>
-                      <Badge tone="neutral" className="tabular-nums">
+                      <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
                         <KeyRound className="h-3 w-3" />
-                        {keyCount} 把密钥 →
+                        {keyCount} 个密钥 →
                       </Badge>
                     </Link>
                     <Button variant="secondary" size="sm" onClick={() => openEdit(tenant)}>
@@ -336,17 +336,17 @@ export function TenantsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
                   <th className="py-2.5 px-4 font-semibold">租户</th>
-                  <th className="py-2.5 px-4 font-semibold">配额用量</th>
+                  <th className="py-2.5 px-4 font-semibold">额度用量</th>
                   <th className="py-2.5 px-4 font-semibold">TPM 上限</th>
                   <th className="py-2.5 px-4 font-semibold">单次上限</th>
-                  <th className="py-2.5 px-4 font-semibold">虚拟密钥</th>
+                  <th className="py-2.5 px-4 font-semibold">访问密钥</th>
                   <th className="py-2.5 px-4 font-semibold">启用</th>
                   <th className="py-2.5 px-4 font-semibold text-right">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
+              <tbody className="divide-y divide-[var(--border-hairline)]">
                 {filteredTenants.map((tenant) => {
                   const quotaTotal = tenant.total_quota_tokens;
                   const pct =
@@ -356,7 +356,10 @@ export function TenantsPage() {
                   const keyCount = keyCountByTenant.get(tenant.id) ?? 0;
 
                   return (
-                    <tr key={tenant.id} className="hover:bg-[var(--bg-surface-hover)]">
+                    <tr
+                      key={tenant.id}
+                      className="hover:bg-[var(--bg-surface-hover)] transition-colors duration-120"
+                    >
                       <td className="py-3 px-4">
                         <div className="font-semibold text-[var(--text-primary)]">{tenant.name}</div>
                       </td>
@@ -370,9 +373,9 @@ export function TenantsPage() {
                           </span>
                         </div>
                         {quotaTotal !== null ? (
-                          <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                          <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-well)] shadow-[var(--shadow-inset-well)] overflow-hidden">
                             <div
-                              className={`h-full rounded-full ${
+                              className={`h-full rounded-full transition-[width] duration-300 ease-[var(--ease-out)] ${
                                 pct >= 90 ? "bg-[var(--status-err)]" : "bg-[var(--accent-brand)]"
                               }`}
                               style={{ width: `${pct}%` }}
@@ -388,9 +391,9 @@ export function TenantsPage() {
                       </td>
                       <td className="py-3 px-4">
                         <Link to={`/keys?tenant_id=${encodeURIComponent(tenant.id)}`}>
-                          <Badge tone="neutral" className="tabular-nums hover:opacity-80">
+                          <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
                             <KeyRound className="h-3 w-3" />
-                            {keyCount} 把密钥 →
+                            {keyCount} 个密钥 →
                           </Badge>
                         </Link>
                       </td>
@@ -454,16 +457,16 @@ export function TenantsPage() {
             />
           </Field>
 
-          <div className="rounded-lg border border-[var(--border-subtle)] p-3.5 space-y-3 bg-[var(--bg-canvas)]">
+          <div className="rounded-[var(--radius-sm)] gw-well p-3.5 space-y-3">
             <SwitchToggle
               id="tenant-unlimited-quota"
               checked={tUnlimited}
               onCheckedChange={setTUnlimited}
-              label="不限长期总额度"
+              label="不限总配额"
             />
             {!tUnlimited ? (
-              <div className="space-y-2">
-                <Field label="长期总配额 (Tokens)" htmlFor="tenant-total-quota" required>
+              <div className="space-y-2.5 pt-1">
+                <Field label="总 Token 配额" htmlFor="tenant-total-quota" required>
                   <TextInput
                     id="tenant-total-quota"
                     type="number"
@@ -478,10 +481,10 @@ export function TenantsPage() {
                       key={preset.value}
                       type="button"
                       onClick={() => setTTotalQuota(preset.value)}
-                      className={`px-2.5 py-1 rounded text-xs font-mono border cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-[var(--radius-xs)] text-xs font-mono cursor-pointer transition-[background-color,box-shadow,transform,color] duration-150 active:scale-[0.97] ${
                         tTotalQuota === preset.value
-                          ? "bg-[var(--accent-brand-soft)] border-[var(--accent-brand)] text-[var(--accent-brand-text)] font-semibold"
-                          : "bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          ? "bg-[var(--accent-brand-soft)] ring-1 ring-inset ring-[var(--accent-brand)] text-[var(--accent-brand-text)] font-semibold"
+                          : "gw-control-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       {preset.label}
@@ -492,7 +495,7 @@ export function TenantsPage() {
             ) : null}
           </div>
 
-          <Field label="TPM 速率上限 (Tokens / 分钟)" htmlFor="tenant-tpm" hint="0 表示不限" required>
+          <Field label="每分钟 Token 上限 (TPM)" htmlFor="tenant-tpm" hint="0 表示不限" required>
             <TextInput
               id="tenant-tpm"
               type="number"
@@ -502,7 +505,7 @@ export function TenantsPage() {
             />
           </Field>
 
-          <Field label="单次请求 Token 上限" htmlFor="tenant-max-single" required>
+          <Field label="单次最大 Token" htmlFor="tenant-max-single" required>
             <TextInput
               id="tenant-max-single"
               type="number"
@@ -519,14 +522,14 @@ export function TenantsPage() {
               onChange={(e) => setTStatus(e.target.value as TenantStatus)}
             >
               <option value="active">启用</option>
-              <option value="disabled">禁用</option>
+              <option value="disabled">停用</option>
             </SelectInput>
           </Field>
 
           {tFormError ? (
             <div
               role="alert"
-              className="rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="gw-notice-in rounded-[var(--radius-sm)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
             >
               {tFormError}
             </div>

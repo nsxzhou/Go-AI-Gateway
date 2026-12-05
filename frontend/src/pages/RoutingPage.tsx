@@ -158,7 +158,7 @@ export function RoutingPage() {
   const modelMutation = useMutation({
     mutationFn: async () => {
       const trimmed = mName.trim();
-      if (!trimmed) throw new Error("请输入逻辑模型名称");
+      if (!trimmed) throw new Error("请输入对外模型名称");
       if (editingModel) {
         return updateModel(editingModel.id, { name: trimmed, enabled: mEnabled });
       }
@@ -195,14 +195,14 @@ export function RoutingPage() {
     },
     onSuccess: invalidateRouting,
     onError: (err) => {
-      setActionMsg({ tone: "err", text: formatErr(err, "切换路由状态失败") });
+      setActionMsg({ tone: "err", text: formatErr(err, "切换线路状态失败") });
     },
     onSettled: () => setTogglingRouteId(null),
   });
 
   const routeMutation = useMutation({
     mutationFn: async () => {
-      if (!effectiveRouteModel) throw new Error("请先选择逻辑模型");
+      if (!effectiveRouteModel) throw new Error("请先选择对外模型");
       const priority = Number(rPriority);
       const weight = Number(rWeight);
       if (!Number.isInteger(priority) || priority < 0) {
@@ -243,7 +243,7 @@ export function RoutingPage() {
     },
     onError: (err) => {
       invalidateRouting();
-      setRFormError(formatErr(err, "保存路由失败"));
+      setRFormError(formatErr(err, "保存线路失败"));
     },
   });
 
@@ -256,7 +256,7 @@ export function RoutingPage() {
       invalidateRouting();
     },
     onError: (err) => {
-      setDeleteRouteError(formatErr(err, "删除路由失败"));
+      setDeleteRouteError(formatErr(err, "移除线路失败"));
     },
   });
 
@@ -353,7 +353,7 @@ export function RoutingPage() {
   return (
     <div className="space-y-4">
       {filterChannel ? (
-        <div className="gw-surface rounded-[9px] px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+        <div className="gw-notice-in gw-surface rounded-[var(--radius-md)] px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="text-[var(--text-secondary)]">按渠道筛选关联模型：</span>
             <Badge tone="info">{filterChannel.name}</Badge>
@@ -361,7 +361,7 @@ export function RoutingPage() {
           <button
             type="button"
             onClick={clearChannelFilter}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
             清除筛选
@@ -371,23 +371,24 @@ export function RoutingPage() {
 
       {modelsQuery.isError || channelsQuery.isError || routesQuery.isError ? (
         <ErrorBanner
-          title="模型与路由配置加载失败"
-          message="无法读取逻辑模型或路由数据"
+          title="模型路由配置加载失败"
+          message="无法读取模型或线路数据"
           onRetry={invalidateRouting}
         />
       ) : null}
 
       {actionMsg ? <ActionNotice tone={actionMsg.tone} text={actionMsg.text} /> : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[310px_1fr] gap-4 items-start">
-        {/* Left: Logical Models */}
-        <section className="gw-surface rounded-[10px] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+      {/* Unified Full-Height Split Sheet */}
+      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden grid grid-cols-1 lg:grid-cols-[290px_1fr] lg:min-h-[calc(100vh-136px)]">
+        {/* Left Pane: Logical Models */}
+        <aside className="flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--border-hairline)] bg-[var(--bg-rail)]/40">
+          <div className="h-[54px] px-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
             <h2 className="text-xs font-bold text-[var(--text-primary)] m-0">
-              逻辑模型 ({filteredModels.length})
+              对外模型 ({filteredModels.length})
             </h2>
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               icon={<Plus className="h-3.5 w-3.5" />}
               onClick={openCreateModel}
@@ -396,24 +397,24 @@ export function RoutingPage() {
             </Button>
           </div>
 
-          <div className="p-2.5 border-b border-[var(--border-subtle)]">
+          <div className="p-2.5 border-b border-[var(--border-hairline)] shrink-0">
             <SearchInput
               value={modelSearch}
               onChange={setModelSearch}
-              placeholder="搜索逻辑模型..."
-              ariaLabel="搜索逻辑模型"
+              placeholder="搜索对外模型..."
+              ariaLabel="搜索对外模型"
             />
           </div>
 
-          <div className="divide-y divide-[var(--border-subtle)] max-h-[66vh] overflow-y-auto">
+          <div className="divide-y divide-[var(--border-hairline)] flex-1 overflow-y-auto max-h-[42vh] lg:max-h-none">
             {modelsQuery.isLoading ? (
               <div className="p-3">
                 <SkeletonRows rows={4} />
               </div>
             ) : filteredModels.length === 0 ? (
               <EmptyState
-                icon={<Cpu className="h-7 w-7" />}
-                title={models.length === 0 ? "暂无逻辑模型" : "无匹配模型"}
+                icon={<Cpu className="h-6 w-6" />}
+                title={models.length === 0 ? "暂无对外模型" : "无匹配模型"}
                 action={
                   models.length === 0 ? (
                     <Button variant="primary" size="sm" onClick={openCreateModel}>
@@ -438,10 +439,10 @@ export function RoutingPage() {
                         setSelectedModelId(m.id);
                       }
                     }}
-                    className={`px-3.5 py-3 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    className={`px-3.5 py-3 flex items-center justify-between gap-2 transition-[background-color,box-shadow,color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-brand-ring)] ${
                       isSelected
-                        ? "bg-[var(--accent-brand-soft)] shadow-[inset_2px_0_0_var(--accent-brand)]"
-                        : "hover:bg-[var(--bg-surface-hover)]"
+                        ? "bg-[var(--bg-surface)] shadow-[inset_3px_0_0_var(--accent-brand)]"
+                        : "hover:bg-[var(--bg-surface-hover)]/70"
                     }`}
                   >
                     <div className="min-w-0">
@@ -453,7 +454,7 @@ export function RoutingPage() {
                         {m.name}
                       </div>
                       <div className="text-xs text-[var(--text-muted)] tabular-nums mt-0.5">
-                        {routeCount} 条路由
+                        {routeCount} 条线路
                       </div>
                     </div>
 
@@ -465,7 +466,7 @@ export function RoutingPage() {
                         type="button"
                         aria-label={`编辑模型 ${m.name}`}
                         onClick={() => openEditModel(m)}
-                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] cursor-pointer"
+                        className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -482,52 +483,56 @@ export function RoutingPage() {
               })
             )}
           </div>
-        </section>
+        </aside>
 
-        {/* Right: Priority-grouped Routes for selected Model */}
-        <section className="gw-surface rounded-[10px] overflow-hidden">
+        {/* Right Pane: Priority-grouped Routes for selected Model */}
+        <div className="flex flex-col min-w-0 bg-[var(--bg-surface)]">
           {!activeModel && filterChannel ? (
-            <EmptyState
-              icon={<ArrowRightLeft className="h-7 w-7" />}
-              title={`渠道 "${filterChannel.name}" 尚未关联逻辑模型`}
-              description="选择下方任意逻辑模型快速绑定此渠道，或清除筛选查看全部路由。"
-              action={
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {models.slice(0, 6).map((m) => (
-                    <Button
-                      key={m.id}
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => openCreateRouteForModel(m)}
-                    >
-                      绑定到 {m.name}
+            <div className="flex-1 flex items-center justify-center p-6">
+              <EmptyState
+                icon={<ArrowRightLeft className="h-6 w-6" />}
+                title={`渠道 "${filterChannel.name}" 尚未关联模型`}
+                description="选择下方任意对外模型快速绑定此渠道，或清除筛选查看全部线路。"
+                action={
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {models.slice(0, 6).map((m) => (
+                      <Button
+                        key={m.id}
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openCreateRouteForModel(m)}
+                      >
+                        绑定到 {m.name}
+                      </Button>
+                    ))}
+                    <Button variant="primary" size="sm" onClick={clearChannelFilter}>
+                      查看全部模型
                     </Button>
-                  ))}
-                  <Button variant="primary" size="sm" onClick={clearChannelFilter}>
-                    查看全部模型
-                  </Button>
-                </div>
-              }
-            />
+                  </div>
+                }
+              />
+            </div>
           ) : !activeModel ? (
-            <EmptyState
-              icon={<ArrowRightLeft className="h-7 w-7" />}
-              title="选择或创建逻辑模型"
-              action={
-                <Button variant="primary" size="sm" onClick={openCreateModel}>
-                  新建模型
-                </Button>
-              }
-            />
+            <div className="flex-1 flex items-center justify-center p-6">
+              <EmptyState
+                icon={<ArrowRightLeft className="h-6 w-6" />}
+                title="选择或创建对外模型"
+                action={
+                  <Button variant="primary" size="sm" onClick={openCreateModel}>
+                    新建模型
+                  </Button>
+                }
+              />
+            </div>
           ) : (
             <>
-              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+              <div className="min-h-[54px] px-5 py-2.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <h2 className="text-base font-bold font-mono text-[var(--text-primary)] m-0 truncate">
+                  <h2 className="text-sm sm:text-base font-bold font-mono text-[var(--text-primary)] m-0 truncate">
                     {activeModel.name}
                   </h2>
                   <Badge tone={activeModel.enabled ? "success" : "neutral"} dot>
-                    {activeModel.enabled ? "启用" : "禁用"}
+                    {activeModel.enabled ? "启用" : "停用"}
                   </Badge>
                 </div>
 
@@ -551,11 +556,11 @@ export function RoutingPage() {
                 </div>
               </div>
 
-              <div className="p-5 space-y-5">
+              <div className="p-5 space-y-5 flex-1">
                 {channels.length === 0 ? (
                   <EmptyState
-                    icon={<Server className="h-7 w-7" />}
-                    title="尚未配置上游渠道"
+                    icon={<Server className="h-6 w-6" />}
+                    title="尚未添加上游渠道"
                     action={
                       <Button variant="primary" size="sm" onClick={() => navigate("/channels?new=1")}>
                         新建渠道
@@ -564,8 +569,8 @@ export function RoutingPage() {
                   />
                 ) : priorityTiers.length === 0 ? (
                   <EmptyState
-                    icon={<ArrowRightLeft className="h-7 w-7" />}
-                    title={`"${activeModel.name}" 尚未绑定路由`}
+                    icon={<ArrowRightLeft className="h-6 w-6" />}
+                    title={`"${activeModel.name}" 尚未绑定渠道线路`}
                     action={
                       <Button variant="primary" size="sm" onClick={openCreateRoute}>
                         绑定渠道
@@ -574,22 +579,22 @@ export function RoutingPage() {
                   />
                 ) : (
                   priorityTiers.map((tier) => (
-                    <div key={tier.priority} className="space-y-2">
-                      <div className="flex items-center justify-between text-xs">
+                    <div key={tier.priority} className="space-y-2.5">
+                      <div className="flex items-center justify-between text-xs px-0.5">
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-[var(--text-primary)] font-mono">
-                            Priority {tier.priority}
+                            优先级 {tier.priority}
                           </span>
                           <Badge tone={tier.priority === priorityTiers[0].priority ? "info" : "neutral"}>
-                            {tier.priority === priorityTiers[0].priority ? "主选梯队" : "备选梯队"}
+                            {tier.priority === priorityTiers[0].priority ? "主用线路" : "备用线路"}
                           </Badge>
                         </div>
                         <span className="text-[var(--text-muted)] tabular-nums font-mono">
-                          有效权重和 {tier.enabledWeightSum}
+                          有效总权重 {tier.enabledWeightSum}
                         </span>
                       </div>
 
-                      <div className="rounded-[9px] bg-[var(--bg-canvas)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+                      <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/65 divide-y divide-[var(--border-hairline)] overflow-hidden">
                         {tier.items.map((rt) => {
                           const ch = channelsById.get(rt.channel_id);
                           const sharePct =
@@ -600,7 +605,7 @@ export function RoutingPage() {
                           return (
                             <div
                               key={rt.id}
-                              className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-[var(--bg-surface-hover)]"
+                              className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-[var(--bg-surface)]/85 transition-colors duration-120"
                             >
                               <div className="min-w-0 space-y-1 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
@@ -614,14 +619,14 @@ export function RoutingPage() {
                                     </>
                                   ) : null}
                                   {ch?.protocol_mode === "chat_completions_only" ? (
-                                    <Badge tone="info">自动适配 Responses</Badge>
+                                    <Badge tone="info">自动转换 Responses</Badge>
                                   ) : null}
                                 </div>
 
                                 <div className="text-xs text-[var(--text-muted)]">
-                                  上游模型：
+                                  模型重定向：
                                   <code className="text-[var(--text-secondary)]">
-                                    {rt.upstream_model.trim() || `${activeModel.name}（沿用逻辑名）`}
+                                    {rt.upstream_model.trim() || `${activeModel.name}（同名透传）`}
                                   </code>
                                 </div>
                               </div>
@@ -630,15 +635,15 @@ export function RoutingPage() {
                                 <div className="w-32 space-y-1">
                                   <div className="flex items-center justify-between text-xs tabular-nums">
                                     <span className="text-[var(--text-muted)] font-mono">
-                                      W {rt.weight}
+                                      权重 {rt.weight}
                                     </span>
                                     <span className="font-semibold text-[var(--text-primary)] font-mono">
                                       {sharePct}%
                                     </span>
                                   </div>
-                                  <div className="h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                                  <div className="h-1.5 w-full rounded-full bg-[var(--bg-well)] shadow-[var(--shadow-inset-well)] overflow-hidden">
                                     <div
-                                      className="h-full rounded-full bg-[var(--accent-brand)]"
+                                      className="h-full rounded-full bg-[var(--accent-brand)] transition-[width] duration-300 ease-[var(--ease-out)]"
                                       style={{ width: `${sharePct}%` }}
                                     />
                                   </div>
@@ -684,14 +689,14 @@ export function RoutingPage() {
               </div>
             </>
           )}
-        </section>
-      </div>
+        </div>
+      </section>
 
       {/* Model SlideOver */}
       <SlideOver
         open={modelDrawerOpen}
         onOpenChange={setModelDrawerOpen}
-        title={editingModel ? `编辑模型：${editingModel.name}` : "新建逻辑模型"}
+        title={editingModel ? `编辑模型：${editingModel.name}` : "新建对外模型"}
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={() => setModelDrawerOpen(false)}>
@@ -727,7 +732,7 @@ export function RoutingPage() {
           {mFormError ? (
             <div
               role="alert"
-              className="rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="gw-notice-in rounded-[var(--radius-sm)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
             >
               {mFormError}
             </div>
@@ -742,7 +747,7 @@ export function RoutingPage() {
           setRouteDrawerOpen(open);
           if (!open) setRouteTargetModel(null);
         }}
-        title={editingRoute ? "编辑路由规则" : `为 ${effectiveRouteModel?.name ?? ""} 绑定渠道`}
+        title={editingRoute ? "编辑路由线路" : `为 ${effectiveRouteModel?.name ?? ""} 绑定渠道`}
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={() => setRouteDrawerOpen(false)}>
@@ -767,16 +772,16 @@ export function RoutingPage() {
               hint={`可选 ${drawerUnboundChannels.length} 个`}
               required
             >
-              <div className="space-y-1.5 max-h-48 overflow-y-auto rounded-lg border border-[var(--border-subtle)] p-2 bg-[var(--bg-canvas)]">
+              <div className="space-y-1.5 max-h-48 overflow-y-auto rounded-[var(--radius-sm)] gw-well p-2">
                 {drawerUnboundChannels.map((ch) => {
                   const checked = rSelectedChannels.includes(ch.id);
                   return (
                     <label
                       key={ch.id}
-                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-xs cursor-pointer transition-colors ${
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-xs)] text-xs cursor-pointer transition-[background-color,box-shadow,color] duration-120 ${
                         checked
-                          ? "bg-[var(--accent-brand-soft)] text-[var(--accent-brand-text)]"
-                          : "hover:bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                          ? "bg-[var(--accent-brand-soft)] text-[var(--accent-brand-text)] ring-1 ring-inset ring-[var(--accent-brand)]"
+                          : "bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-surface)] shadow-[var(--shadow-control)] text-[var(--text-primary)]"
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -794,7 +799,7 @@ export function RoutingPage() {
               </div>
             </Field>
           ) : (
-            <div className="text-xs text-[var(--text-secondary)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg px-3 py-2">
+            <div className="text-xs text-[var(--text-secondary)] gw-well rounded-[var(--radius-sm)] px-3 py-2.5">
               目标渠道：
               <strong className="ml-1 text-[var(--text-primary)]">
                 {channelsById.get(editingRoute.channel_id)?.name ?? editingRoute.channel_id}
@@ -803,7 +808,7 @@ export function RoutingPage() {
           )}
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label="优先级 (Priority)" htmlFor="route-priority" hint="0 最高" required>
+            <Field label="优先级" htmlFor="route-priority" hint="0 为最高" required>
               <TextInput
                 id="route-priority"
                 type="number"
@@ -812,7 +817,7 @@ export function RoutingPage() {
                 onChange={(e) => setRPriority(e.target.value)}
               />
             </Field>
-            <Field label="权重 (Weight)" htmlFor="route-weight" hint="正整数" required>
+            <Field label="分配权重" htmlFor="route-weight" hint="正整数" required>
               <TextInput
                 id="route-weight"
                 type="number"
@@ -824,9 +829,9 @@ export function RoutingPage() {
           </div>
 
           <Field
-            label="上游模型映射"
+            label="模型重定向"
             htmlFor="route-upstream-model"
-            hint="留空沿用逻辑模型名"
+            hint="留空同名透传"
           >
             <TextInput
               id="route-upstream-model"
@@ -840,13 +845,13 @@ export function RoutingPage() {
             id="route-enabled"
             checked={rEnabled}
             onCheckedChange={setREnabled}
-            label="启用路由"
+            label="启用该线路"
           />
 
           {rFormError ? (
             <div
               role="alert"
-              className="rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="gw-notice-in rounded-[var(--radius-sm)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
             >
               {rFormError}
             </div>
@@ -863,10 +868,10 @@ export function RoutingPage() {
             setDeletingRoute(null);
           }
         }}
-        title="确认移除该路由？"
+        title="确认移除该线路？"
         description={
           deletingRoute
-            ? `将解除模型 "${activeModel?.name ?? ""}" 与渠道 "${channelsById.get(deletingRoute.channel_id)?.name ?? ""}" 的绑定。`
+            ? `将解除模型 "${activeModel?.name ?? ""}" 与渠道 "${channelsById.get(deletingRoute.channel_id)?.name ?? ""}" 的绑定关系。`
             : ""
         }
         confirmLabel="确认移除"

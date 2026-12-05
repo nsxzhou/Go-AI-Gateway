@@ -66,7 +66,7 @@ describe("TenantsPage", () => {
 
     renderTenantsPage();
 
-    expect(await screen.findByRole("link", { name: /1 把密钥/ })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /1 个密钥/ })).toHaveAttribute(
       "href",
       `/keys?tenant_id=${sampleTenant.id}`,
     );
@@ -74,9 +74,9 @@ describe("TenantsPage", () => {
     await user.click(screen.getByRole("button", { name: "编辑配额" }));
 
     await user.click(await screen.findByRole("button", { name: "1M" }));
-    expect(screen.getByLabelText(/长期总配额/)).toHaveValue(1000000);
+    expect(screen.getByLabelText(/总 Token 配额/)).toHaveValue(1000000);
 
-    const unlimitedSwitch = screen.getByRole("switch", { name: "不限长期总额度" });
+    const unlimitedSwitch = screen.getByRole("switch", { name: "不限总配额" });
     expect(unlimitedSwitch).toHaveAttribute("aria-checked", "false");
 
     await user.click(unlimitedSwitch);

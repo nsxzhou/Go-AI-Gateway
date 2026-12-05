@@ -72,7 +72,7 @@ describe("LedgerPage", () => {
     expect(await screen.findByText("未在当前页定位到请求")).toBeInTheDocument();
     expect(screen.getByText("req-missing-999")).toBeInTheDocument();
     expect(screen.getByText(/\/v1\/responses/)).toBeInTheDocument();
-    expect(screen.getByText("≈ 估算")).toBeInTheDocument();
+    expect(screen.getByText("估算")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "查看全部记录" }));
     await waitFor(() =>

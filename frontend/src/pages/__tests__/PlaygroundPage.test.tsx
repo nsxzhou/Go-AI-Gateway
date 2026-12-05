@@ -71,7 +71,7 @@ describe("PlaygroundPage", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByLabelText("会话密钥切换")).toBeInTheDocument();
+    expect(screen.getByLabelText("选择访问密钥")).toBeInTheDocument();
     expect(screen.queryByLabelText("System / Instructions")).toBeNull();
 
     await waitFor(
@@ -79,7 +79,7 @@ describe("PlaygroundPage", () => {
       { timeout: 2000 },
     );
 
-    await user.click(screen.getByRole("button", { name: /参数与帧/ }));
+    await user.click(screen.getByRole("button", { name: /参数与报文/ }));
     expect(await screen.findByLabelText("System / Instructions")).toBeInTheDocument();
   });
 });

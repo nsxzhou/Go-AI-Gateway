@@ -295,7 +295,7 @@ export function KeysPage() {
     <div className="space-y-4">
       {keysQuery.isError ? (
         <ErrorBanner
-          title="虚拟密钥列表加载失败"
+          title="访问密钥列表加载失败"
           message={formatErr(keysQuery.error, "无法读取密钥列表")}
           onRetry={() => void keysQuery.refetch()}
         />
@@ -303,14 +303,14 @@ export function KeysPage() {
 
       {actionMsg ? <ActionNotice tone={actionMsg.tone} text={actionMsg.text} /> : null}
 
-      <section className="gw-surface rounded-[10px] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <SearchInput
               value={searchQuery}
               onChange={setSearchQuery}
               placeholder="搜索密钥名称、前缀或模型..."
-              ariaLabel="搜索虚拟密钥"
+              ariaLabel="搜索访问密钥"
               className="w-full sm:w-60"
             />
             <SelectInput
@@ -333,7 +333,7 @@ export function KeysPage() {
               options={[
                 { value: "all", label: "全部", count: counts.all },
                 { value: "active", label: "启用", count: counts.active },
-                { value: "disabled", label: "禁用", count: counts.disabled },
+                { value: "disabled", label: "停用", count: counts.disabled },
                 { value: "revoked", label: "已吊销", count: counts.revoked },
               ]}
             />
@@ -346,7 +346,7 @@ export function KeysPage() {
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={openCreate}
           >
-            签发密钥
+            新建密钥
           </Button>
         </div>
 
@@ -356,8 +356,8 @@ export function KeysPage() {
           </div>
         ) : filteredKeys.length === 0 ? (
           <EmptyState
-            icon={<KeyRound className="h-7 w-7" />}
-            title={allKeys.length === 0 ? "尚未签发虚拟密钥" : "没有匹配的虚拟密钥"}
+            icon={<KeyRound className="h-6 w-6" />}
+            title={allKeys.length === 0 ? "尚未创建访问密钥" : "没有匹配的访问密钥"}
             action={
               tenants.length === 0 ? (
                 <Button variant="primary" size="sm" onClick={() => navigate("/tenants")}>
@@ -365,7 +365,7 @@ export function KeysPage() {
                 </Button>
               ) : allKeys.length === 0 ? (
                 <Button variant="primary" size="sm" onClick={openCreate}>
-                  签发首个密钥
+                  创建首个密钥
                 </Button>
               ) : (
                 <Button
@@ -383,7 +383,7 @@ export function KeysPage() {
             }
           />
         ) : isMobile ? (
-          <div className="divide-y divide-[var(--border-subtle)]">
+          <div className="divide-y divide-[var(--border-hairline)]">
             {filteredKeys.map((vk) => {
               const isRevoked = vk.status === "revoked";
               const tenant = tenantsById.get(vk.tenant_id);
@@ -416,7 +416,7 @@ export function KeysPage() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone="neutral">{tenant?.name ?? vk.tenant_id.slice(0, 8)}</Badge>
                     {vk.allowed_models.length === 0 ? (
-                      <Badge tone="warning">空白名单</Badge>
+                      <Badge tone="warning">未授权模型</Badge>
                     ) : (
                       vk.allowed_models.map((m) => (
                         <Badge key={m} tone={m === "*" ? "info" : "neutral"} className="font-mono">
@@ -466,22 +466,25 @@ export function KeysPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">名称与前缀</th>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
+                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">密钥名称</th>
                   <th className="py-2.5 px-4 font-semibold whitespace-nowrap">所属租户</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">模型白名单</th>
+                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">可用模型</th>
                   <th className="py-2.5 px-4 font-semibold whitespace-nowrap">RPM</th>
                   <th className="py-2.5 px-4 font-semibold whitespace-nowrap">过期时间</th>
                   <th className="py-2.5 px-4 font-semibold whitespace-nowrap">启用</th>
                   <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
+              <tbody className="divide-y divide-[var(--border-hairline)]">
                 {filteredKeys.map((vk) => {
                   const isRevoked = vk.status === "revoked";
                   const tenant = tenantsById.get(vk.tenant_id);
                   return (
-                    <tr key={vk.id} className="hover:bg-[var(--bg-surface-hover)]">
+                    <tr
+                      key={vk.id}
+                      className="hover:bg-[var(--bg-surface-hover)] transition-colors duration-120"
+                    >
                       <td className="py-3 px-4">
                         <div className="font-semibold text-[var(--text-primary)]">{vk.name}</div>
                         <div className="text-xs font-mono text-[var(--text-muted)]">
@@ -493,7 +496,7 @@ export function KeysPage() {
                       </td>
                       <td className="py-3 px-4">
                         {vk.allowed_models.length === 0 ? (
-                          <Badge tone="warning">空白名单</Badge>
+                          <Badge tone="warning">未授权模型</Badge>
                         ) : (
                           <div className="flex flex-wrap gap-1 max-w-xs">
                             {vk.allowed_models.map((m) => (
@@ -568,7 +571,7 @@ export function KeysPage() {
       <SlideOver
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
-        title={editingVK ? `编辑虚拟密钥：${editingVK.name}` : "签发虚拟密钥"}
+        title={editingVK ? `编辑访问密钥：${editingVK.name}` : "创建访问密钥"}
         footer={
           <>
             <Button
@@ -586,7 +589,7 @@ export function KeysPage() {
               size="sm"
               loading={vkMutation.isPending}
             >
-              {editingVK ? "保存修改" : "确认签发"}
+              {editingVK ? "保存修改" : "确认创建"}
             </Button>
           </>
         }
@@ -607,7 +610,7 @@ export function KeysPage() {
               </SelectInput>
             </Field>
           ) : (
-            <div className="text-xs text-[var(--text-secondary)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg px-3 py-2">
+            <div className="text-xs text-[var(--text-secondary)] gw-well rounded-[var(--radius-sm)] px-3 py-2.5">
               所属租户：
               <strong className="ml-1 text-[var(--text-primary)]">
                 {tenantsById.get(editingVK.tenant_id)?.name ?? editingVK.tenant_id}
@@ -624,12 +627,12 @@ export function KeysPage() {
             />
           </Field>
 
-          <div className="rounded-lg border border-[var(--border-subtle)] p-3.5 space-y-3 bg-[var(--bg-canvas)]">
+          <div className="rounded-[var(--radius-sm)] gw-well p-3.5 space-y-3">
             <SwitchToggle
               id="vk-allow-all"
               checked={vkAllowAll}
               onCheckedChange={setVkAllowAll}
-              label="允许访问全部模型 (*)"
+              label="允许全部模型 (*)"
             />
 
             {!vkAllowAll ? (
@@ -639,8 +642,8 @@ export function KeysPage() {
                     <SearchInput
                       value={vkModelFilter}
                       onChange={setVkModelFilter}
-                      placeholder="过滤逻辑模型..."
-                      ariaLabel="过滤模型白名单"
+                      placeholder="过滤可用模型..."
+                      ariaLabel="过滤可用模型"
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
                       {filteredDrawerModels.map((m) => {
@@ -648,10 +651,10 @@ export function KeysPage() {
                         return (
                           <label
                             key={m.id}
-                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition-colors ${
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-xs)] text-xs cursor-pointer transition-[background-color,box-shadow,color] duration-120 ${
                               checked
-                                ? "bg-[var(--accent-brand-soft)] border-[var(--accent-brand)] text-[var(--accent-brand-text)]"
-                                : "bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]"
+                                ? "bg-[var(--accent-brand-soft)] ring-1 ring-inset ring-[var(--accent-brand)] text-[var(--accent-brand-text)]"
+                                : "bg-[var(--bg-surface)] shadow-[var(--shadow-control)] text-[var(--text-primary)]"
                             }`}
                           >
                             <input
@@ -689,7 +692,7 @@ export function KeysPage() {
             />
           </Field>
 
-          <div className="rounded-lg border border-[var(--border-subtle)] p-3.5 space-y-3 bg-[var(--bg-canvas)]">
+          <div className="rounded-[var(--radius-sm)] gw-well p-3.5 space-y-3">
             <SwitchToggle
               id="vk-never-expires"
               checked={vkNeverExpires}
@@ -715,14 +718,14 @@ export function KeysPage() {
               onChange={(e) => setVkStatus(e.target.value as Exclude<VirtualKeyStatus, "revoked">)}
             >
               <option value="active">启用</option>
-              <option value="disabled">禁用</option>
+              <option value="disabled">停用</option>
             </SelectInput>
           </Field>
 
           {vkFormError ? (
             <div
               role="alert"
-              className="rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="gw-notice-in rounded-[var(--radius-sm)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
             >
               {vkFormError}
             </div>
@@ -738,7 +741,7 @@ export function KeysPage() {
         }}
         preventOutsideClose
         maxWidthClass="max-w-lg"
-        title="虚拟密钥已签发"
+        title="访问密钥已创建"
         footer={
           <div className="w-full flex items-center justify-between gap-2">
             <Button
@@ -756,7 +759,7 @@ export function KeysPage() {
                 navigate("/playground");
               }}
             >
-              带入调试台
+              前往测试
             </Button>
             <Button variant="primary" size="sm" onClick={() => setRevealedKey(null)}>
               {secretCopied ? "我已保存，关闭" : "关闭"}
@@ -766,12 +769,12 @@ export function KeysPage() {
       >
         {revealedKey ? (
           <div className="space-y-3">
-            <div className="flex items-start gap-2.5 rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--status-warn)]">
+            <div className="flex items-start gap-2.5 rounded-[var(--radius-sm)] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--status-warn)]">
               <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
               <span>完整明文仅在此时展示一次，关闭窗口后无法再次查看，请立即复制保存。</span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-[#141417] border border-[var(--border-subtle)] px-3.5 py-2.5 text-zinc-100">
+            <div className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] px-3.5 py-2.5 text-zinc-100">
               <code className="text-xs break-all select-all">{revealedKey.secret_key}</code>
               <CopyButton
                 value={revealedKey.secret_key}
@@ -797,10 +800,10 @@ export function KeysPage() {
             setRevokingTarget(null);
           }
         }}
-        title="确认吊销虚拟密钥？"
+        title="确认吊销访问密钥？"
         description={
           revokingTarget
-            ? `吊销后 "${revokingTarget.name}" (${revokingTarget.key_prefix}•••) 将永久失效且无法恢复，历史账本记录将保留。`
+            ? `吊销后 "${revokingTarget.name}" (${revokingTarget.key_prefix}•••) 将永久失效且无法恢复，历史调用日志将保留。`
             : ""
         }
         confirmLabel="确认吊销"

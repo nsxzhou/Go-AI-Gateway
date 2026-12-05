@@ -309,17 +309,17 @@ export function PlaygroundPage() {
       if (err instanceof PlaygroundApiError) {
         let hint = "请核对请求参数或上游配置";
         if (err.status === 401) {
-          hint = "虚拟密钥无效、禁用、过期或已吊销";
+          hint = "访问密钥无效、已停用、已过期或已吊销";
         } else if (err.status === 403) {
-          hint = "该密钥的模型白名单未包含所选逻辑模型";
+          hint = "该密钥的可用模型未包含当前所选模型";
         } else if (err.status === 400) {
-          hint = "请求参数不合法或超过单次请求 Token 上限";
+          hint = "请求参数不合法或超过单次最大 Token";
         } else if (err.status === 429) {
-          hint = `触发配额或限流${err.retryAfter ? `，建议 ${err.retryAfter}s 后重试` : ""}`;
+          hint = `触发配额或速率上限${err.retryAfter ? `，建议 ${err.retryAfter}s 后重试` : ""}`;
         } else if (err.status === 502) {
-          hint = "上游渠道认证或响应异常，请前往渠道页检查";
+          hint = "上游渠道认证或响应异常，请前往渠道管理检查";
         } else if (err.status === 503) {
-          hint = "当前模型暂无健康可用渠道";
+          hint = "当前模型暂无可用健康渠道";
         }
         setRequestId(err.requestId);
         setHttpError({
@@ -383,7 +383,7 @@ export function PlaygroundPage() {
             rows={3}
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
-            placeholder="可选系统指令..."
+            placeholder="可选系统提示词..."
           />
         </Field>
 
@@ -392,15 +392,15 @@ export function PlaygroundPage() {
             <PanelRight className="h-3.5 w-3.5" />
             <span>请求体预览</span>
           </div>
-          <pre className="rounded-lg bg-[#141417] text-zinc-100 border border-[var(--border-subtle)] p-3 text-xs overflow-x-auto max-h-56 m-0">
+          <pre className="rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] text-zinc-100 border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] p-3 text-xs overflow-x-auto max-h-56 m-0">
             {JSON.stringify(previewPayload, null, 2)}
           </pre>
         </div>
       </div>
     ) : (
-      <div className="rounded-lg bg-[#141417] text-zinc-200 p-3 min-h-[260px] max-h-[520px] overflow-y-auto space-y-2 font-mono text-xs">
+      <div className="rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] text-zinc-200 border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] p-3 min-h-[260px] max-h-[520px] overflow-y-auto space-y-2 font-mono text-xs">
         {frames.length === 0 ? (
-          <div className="text-zinc-500">暂无 SSE 帧记录</div>
+          <div className="text-zinc-400">暂无流式报文记录</div>
         ) : (
           frames.map((f, idx) => (
             <div key={idx} className="border-b border-zinc-800 pb-1.5 last:border-b-0">
@@ -415,13 +415,13 @@ export function PlaygroundPage() {
   return (
     <div className="space-y-3">
       {/* Top Compact Workbench Toolbar */}
-      <section className="gw-surface rounded-[10px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0 w-full sm:w-auto">
           {/* Session keyring picker + Virtual Key input */}
           <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[230px] sm:flex-1 sm:max-w-sm">
             {keyring.length > 0 ? (
               <SelectInput
-                aria-label="会话密钥切换"
+                aria-label="选择访问密钥"
                 className="w-32 sm:w-36 !h-8 sm:!text-xs shrink-0"
                 value={keyring.some((k) => k.secretKey === virtualKey) ? virtualKey : "__custom__"}
                 onChange={(e) => {
@@ -450,9 +450,9 @@ export function PlaygroundPage() {
               />
               <button
                 type="button"
-                aria-label={showKey ? "隐藏 Virtual Key" : "显示 Virtual Key"}
+                aria-label={showKey ? "隐藏访问密钥" : "显示访问密钥"}
                 onClick={() => setShowKey((s) => !s)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -460,13 +460,13 @@ export function PlaygroundPage() {
           </div>
 
           <SegmentedControl
-            ariaLabel="接口协议"
+            ariaLabel="请求协议"
             value={endpoint}
             onChange={setEndpoint}
             className="max-w-full"
             options={[
               { value: "/v1/chat/completions", label: "Chat Completions" },
-              { value: "/v1/responses", label: "Responses API" },
+              { value: "/v1/responses", label: "Responses" },
             ]}
           />
 
@@ -475,7 +475,7 @@ export function PlaygroundPage() {
             {authorizedModels.length > 0 ? (
               <SelectInput
                 id="pg-model"
-                aria-label="逻辑模型"
+                aria-label="对外模型"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 className="!h-8 flex-1 sm:w-44 font-mono sm:!text-xs"
@@ -489,7 +489,7 @@ export function PlaygroundPage() {
             ) : (
               <TextInput
                 id="pg-model"
-                aria-label="逻辑模型"
+                aria-label="对外模型"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 className="!h-8 flex-1 sm:w-44 font-mono sm:!text-xs"
@@ -501,7 +501,7 @@ export function PlaygroundPage() {
               aria-label="刷新可用模型"
               disabled={loadingModels || !virtualKey.trim()}
               onClick={() => void loadModelsForKey(virtualKey)}
-              className="h-8 w-8 shrink-0 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
+              className="h-8 w-8 shrink-0 rounded-[var(--radius-sm)] gw-control-surface flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-[background-color,box-shadow,transform,color] duration-150 active:scale-[0.95] disabled:opacity-45 disabled:shadow-none cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
             </button>
@@ -513,13 +513,13 @@ export function PlaygroundPage() {
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2.5 w-full sm:w-auto shrink-0">
-          <div className="flex items-center gap-2 px-2.5 h-8 rounded-[7px] bg-[var(--bg-muted)]">
+          <div className="flex items-center gap-2 px-2.5 h-8 rounded-[var(--radius-sm)] gw-well ring-1 ring-inset ring-[var(--border-hairline)]">
             <SwitchToggle
               id="pg-stream"
               size="sm"
               checked={stream}
               onCheckedChange={setStream}
-              label="流式"
+              label="流式输出"
             />
           </div>
 
@@ -529,7 +529,7 @@ export function PlaygroundPage() {
             icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
             onClick={() => setInspectorOpen((o) => !o)}
           >
-            参数与帧{frames.length > 0 ? ` (${frames.length})` : ""}
+            参数与报文{frames.length > 0 ? ` (${frames.length})` : ""}
           </Button>
         </div>
       </section>
@@ -540,9 +540,9 @@ export function PlaygroundPage() {
           inspectorOpen && isDesktopXl ? "xl:grid-cols-[1fr_340px]" : ""
         }`}
       >
-        <section className="gw-surface rounded-[10px] flex flex-col min-h-[420px] sm:min-h-[calc(100vh-185px)]">
+        <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] flex flex-col min-h-[420px] sm:min-h-[calc(100vh-185px)]">
           {/* Sub-header */}
-          <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Badge tone="neutral" className="font-mono">
                 POST {endpoint}
@@ -559,18 +559,19 @@ export function PlaygroundPage() {
                           ? "info"
                           : "neutral"
                 }
+                dot={runStatus === "streaming" || runStatus === "waiting_first_byte"}
               >
                 {runStatus === "idle"
                   ? "就绪"
                   : runStatus === "waiting_first_byte"
-                    ? "等待首字节"
+                    ? "等待首字"
                     : runStatus === "streaming"
-                      ? "流式输出中"
+                      ? "输出中"
                       : runStatus === "completed"
                         ? "已完成"
                         : runStatus === "aborted"
                           ? "已中止"
-                          : "错误"}
+                          : "异常"}
               </Badge>
             </div>
 
@@ -600,21 +601,21 @@ export function PlaygroundPage() {
           {/* Messages Viewport */}
           <div className="flex-1 p-5 space-y-4 overflow-y-auto max-h-[calc(100vh-340px)]">
             {history.length === 0 && !streamingText && !httpError && !inBandError ? (
-              <div className="h-full flex items-center justify-center py-20 text-xs text-[var(--text-muted)]">
-                输入消息并发送，开始验证路由、流式输出与 Token 结算
+              <div className="h-full flex items-center justify-center py-20 px-4 text-center text-xs leading-relaxed text-[var(--text-muted)]">
+                填写访问密钥并输入消息，即可验证模型路由、流式输出与 Token 用量
               </div>
             ) : null}
 
             {history.map((turn) => (
               <div
                 key={turn.id}
-                className={`flex ${turn.role === "user" ? "justify-end" : "justify-start"}`}
+                className={`gw-notice-in flex ${turn.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-xl px-4 py-3 text-sm ${
+                  className={`max-w-[85%] rounded-[var(--radius-md)] px-4 py-3 text-sm ${
                     turn.role === "user"
-                      ? "bg-[var(--accent-brand)] text-white whitespace-pre-wrap"
-                      : "bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      ? "bg-[var(--accent-brand)] text-white shadow-[var(--shadow-primary-btn)] whitespace-pre-wrap"
+                      : "bg-[var(--bg-well)]/75 ring-1 ring-inset ring-[var(--border-hairline)] text-[var(--text-primary)]"
                   }`}
                 >
                   {turn.role === "user" ? (
@@ -629,25 +630,25 @@ export function PlaygroundPage() {
             ))}
 
             {streamingText ? (
-              <div className="flex justify-start">
-                <div className="max-w-[85%] rounded-xl px-4 py-3 bg-[var(--bg-canvas)] border border-[var(--accent-brand)]/40 text-[var(--text-primary)]">
+              <div className="gw-notice-in flex justify-start">
+                <div className="max-w-[85%] rounded-[var(--radius-md)] px-4 py-3 bg-[var(--bg-well)]/75 ring-1 ring-inset ring-[var(--accent-brand)]/45 shadow-[0_0_0_3px_var(--accent-brand-ring)] text-[var(--text-primary)]">
                   <Suspense fallback={<div className="whitespace-pre-wrap">{streamingText}</div>}>
                     <MarkdownMessage content={streamingText} />
                   </Suspense>
-                  <span className="inline-block w-1.5 h-4 bg-[var(--accent-brand)] animate-pulse align-middle ml-1" />
+                  <span className="inline-block w-1.5 h-4 bg-[var(--accent-brand)] rounded-xs animate-pulse align-middle ml-1" />
                 </div>
               </div>
             ) : runStatus === "waiting_first_byte" ? (
-              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+              <div className="gw-notice-in flex items-center gap-2 text-xs text-[var(--text-secondary)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-brand)]" />
-                <span>等待上游首字节响应...</span>
+                <span>等待模型响应...</span>
               </div>
             ) : null}
 
             {httpError ? (
               <div
                 role="alert"
-                className="rounded-xl border border-[var(--status-err-border)] bg-[var(--status-err-bg)] p-4 text-xs text-[var(--status-err)] space-y-1"
+                className="gw-notice-in rounded-[var(--radius-md)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] p-4 text-xs text-[var(--status-err)] space-y-1"
               >
                 <div className="flex items-center gap-2 font-semibold">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -663,12 +664,12 @@ export function PlaygroundPage() {
             {inBandError ? (
               <div
                 role="alert"
-                className="rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-4 text-xs text-[var(--status-warn)] space-y-1"
+                className="gw-notice-in rounded-[var(--radius-md)] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-4 text-xs text-[var(--status-warn)] space-y-1"
               >
                 <div className="flex items-center gap-2 font-semibold">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   <span>
-                    带内错误 ({inBandError.errorCode} / {inBandError.errorType})
+                    流式报错 ({inBandError.errorCode} / {inBandError.errorType})
                   </span>
                 </div>
                 <div>{inBandError.message}</div>
@@ -678,11 +679,11 @@ export function PlaygroundPage() {
 
           {/* Inline Compact Telemetry Pill Strip */}
           {hasTelemetry ? (
-            <div className="px-4 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="gw-notice-in px-4 py-2 border-t border-[var(--border-hairline)] bg-[var(--bg-well)]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-[var(--text-secondary)]">
-                <span>TTFT {ttftMs !== null ? formatMs(ttftMs) : "—"}</span>
+                <span>首字 {ttftMs !== null ? formatMs(ttftMs) : "—"}</span>
                 <span>总耗时 {durationMs !== null ? formatMs(durationMs) : "—"}</span>
-                <span>帧 {formatNumber(eventCount)}</span>
+                <span>报文 {formatNumber(eventCount)} 条</span>
                 {usage ? (
                   <span>
                     Tokens {formatNumber(usage.total_tokens)} ({formatNumber(usage.input_tokens)}/
@@ -707,7 +708,7 @@ export function PlaygroundPage() {
                       )
                     }
                   >
-                    查账本
+                    查看日志
                   </Button>
                 </div>
               ) : null}
@@ -717,7 +718,7 @@ export function PlaygroundPage() {
           {/* Composer */}
           <form
             onSubmit={(e) => void handleSend(e)}
-            className="p-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] rounded-b-[10px] space-y-2.5"
+            className="p-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] rounded-b-[var(--radius-md)] space-y-2.5"
           >
             <TextareaInput
               aria-label="Prompt 输入框"
@@ -730,7 +731,7 @@ export function PlaygroundPage() {
                   void handleSend();
                 }
               }}
-              placeholder="输入消息... (Cmd/Ctrl + Enter 发送)"
+              placeholder="输入测试消息... (Cmd/Ctrl + Enter 发送)"
               disabled={isBusy}
             />
             <div className="flex items-center justify-between gap-2">
@@ -765,22 +766,22 @@ export function PlaygroundPage() {
 
         {/* Collapsible Right Inspector (side panel on xl+, SlideOver on <xl) */}
         {inspectorOpen && isDesktopXl ? (
-          <aside className="gw-surface rounded-[10px] overflow-hidden flex flex-col max-h-[calc(100vh-185px)]">
-            <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <aside className="gw-notice-in gw-surface rounded-[var(--radius-md)] overflow-hidden flex flex-col max-h-[calc(100vh-185px)]">
+            <div className="px-3.5 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
               <SegmentedControl
                 ariaLabel="检查器页签"
                 value={inspectorTab}
                 onChange={setInspectorTab}
                 options={[
                   { value: "params", label: "请求参数" },
-                  { value: "frames", label: "SSE 帧", count: frames.length },
+                  { value: "frames", label: "流式报文", count: frames.length },
                 ]}
               />
               <button
                 type="button"
-                aria-label="收起参数与帧面板"
+                aria-label="收起参数与报文面板"
                 onClick={() => setInspectorOpen(false)}
-                className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -794,7 +795,7 @@ export function PlaygroundPage() {
         <SlideOver
           open={inspectorOpen}
           onOpenChange={setInspectorOpen}
-          title="参数与帧检查器"
+          title="参数与报文检查器"
         >
           <div className="space-y-4">
             <SegmentedControl
@@ -803,7 +804,7 @@ export function PlaygroundPage() {
               onChange={setInspectorTab}
               options={[
                 { value: "params", label: "请求参数" },
-                { value: "frames", label: "SSE 帧", count: frames.length },
+                { value: "frames", label: "流式报文", count: frames.length },
               ]}
             />
             {inspectorBody}
