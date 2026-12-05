@@ -296,7 +296,7 @@ func (e LedgerEntry) Validate() error {
 	return nil
 }
 
-// AdminUser represents the control-plane administrator account.
+// AdminUser represents the control-plane administrator identity.
 type AdminUser struct {
 	ID           uuid.UUID
 	Username     string

@@ -153,7 +153,7 @@ end
 local tpm_tokens, tpm_ms, tpm_rem, tpm_dirty = refill_bucket(tpmKey, tpm_limit)
 local rpm_tokens, rpm_ms, rpm_rem, rpm_dirty = refill_bucket(vkeyKey, rpm_limit)
 
--- 4. Atomic admission checks before mutating balances.
+-- 4. Atomic admission checks before mutating quota.
 if total_cap >= 0 and remaining < reserved then
     if tpm_dirty then
         redis.call('HSET', tpmKey, 'tokens', tpm_tokens, 'last_refill_ms', tpm_ms, 'rem', tpm_rem)
