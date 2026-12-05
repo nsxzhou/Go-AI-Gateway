@@ -43,3 +43,11 @@ _Avoid_: Audit Log, Billing Record, Usage Log
 **Admin User**:
 登录管理控制台并操作控制面配置与审计查询的单一运维管理员身份，独立于数据面 **Tenant** 与 **Virtual Key** 体系之外。
 _Avoid_: Operator, Superuser, Staff, Root
+
+## Console Display Mapping（控制台中文展示名映射）
+
+管理控制台面对日常运维人员，在不改变代码、API 契约与后端核心模型术语的前提下，将前端界面展示名映射为贴合 AI 网关（中转站）习惯的中文表达：
+
+- **概览 / 渠道管理 (`Channel`) / 模型路由 (`Model` + `Route`)**：前端使用 **对外模型** 指代 **Model**，使用 **主用线路 / 备用线路** 与 **模型重定向** 表达 **Route** 的优先级与 `upstream_model` 映射；状态徽章统一使用中文（`正常`、`半开探测`、`已熔断`、`双协议`、`仅 Chat`、`仅 Responses`）。
+- **租户配额 (`Tenant` + `Quota`) / 访问密钥 (`Virtual Key`)**：在前端界面中将 **Virtual Key** 展示为 **访问密钥**（避开“令牌”与推理消耗计量单位 Token 重名产生歧义；操作词使用 **新建密钥 / 停用 / 吊销**）。
+- **调用日志 (`Ledger Entry`) / 在线测试 (`Playground`)**：前端使用 **调用日志** 与 **请求详情** 展示不可变的 **Ledger Entry** 消费结算记录，使用 **在线测试** 与 **参数与报文** 呈现数据面双协议流式联调工作区。
