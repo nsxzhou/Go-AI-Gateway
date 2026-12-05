@@ -1,8 +1,11 @@
-import type {
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
 } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 
@@ -37,7 +40,7 @@ export function Field({
 }
 
 const baseControlClass =
-  "rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-brand)]/20 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)]";
+  "rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-[var(--shadow-inset-well)] transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-snap)] hover:border-[var(--border-strong)] focus:border-[var(--accent-brand)] focus:outline-none focus:ring-3 focus:ring-[var(--accent-brand-ring)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] disabled:hover:border-[var(--border-subtle)]";
 
 function resolveWidth(className: string): string {
   return /\bw-/.test(className) ? "" : "w-full";
@@ -47,7 +50,12 @@ export function TextInput({
   className = "",
   ...rest
 }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={`${resolveWidth(className)} ${baseControlClass} h-9 ${className}`} {...rest} />;
+  return (
+    <input
+      className={`${resolveWidth(className)} ${baseControlClass} h-9 ${className}`}
+      {...rest}
+    />
+  );
 }
 
 export function SelectInput({
@@ -82,7 +90,12 @@ export function TextareaInput({
   className = "",
   ...rest
 }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={`${resolveWidth(className)} ${baseControlClass} ${className}`} {...rest} />;
+  return (
+    <textarea
+      className={`${resolveWidth(className)} ${baseControlClass} ${className}`}
+      {...rest}
+    />
+  );
 }
 
 export function SearchInput({
@@ -114,7 +127,7 @@ export function SearchInput({
           type="button"
           onClick={() => onChange("")}
           aria-label="清空搜索"
-          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -136,25 +149,98 @@ export function SegmentedControl<T extends string>({
   ariaLabel?: string;
   className?: string;
 }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const hasPositionedRef = useRef(false);
+
+  const positionIndicator = useCallback(
+    (animate: boolean) => {
+      const indicator = indicatorRef.current;
+      const activeBtn = tabRefs.current.get(value);
+      if (!indicator || !activeBtn) return;
+
+      const x = activeBtn.offsetLeft;
+      const width = activeBtn.offsetWidth;
+      if (width <= 0) {
+        indicator.style.opacity = "0";
+        return;
+      }
+
+      if (!animate) {
+        indicator.style.transition = "none";
+      } else {
+        indicator.style.transition = "";
+      }
+
+      indicator.style.width = `${width}px`;
+      indicator.style.transform = `translate3d(${x}px, 0, 0)`;
+      indicator.style.opacity = "1";
+
+      if (!animate) {
+        void indicator.offsetWidth;
+        indicator.style.transition = "";
+      }
+    },
+    [value],
+  );
+
+  useLayoutEffect(() => {
+    const animate = hasPositionedRef.current;
+    positionIndicator(animate);
+    hasPositionedRef.current = true;
+  }, [positionIndicator, options]);
+
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track || typeof ResizeObserver === "undefined") return;
+
+    const ro = new ResizeObserver(() => {
+      positionIndicator(false);
+    });
+    ro.observe(track);
+
+    let cancelled = false;
+    void document.fonts?.ready?.then(() => {
+      if (!cancelled) positionIndicator(false);
+    });
+
+    return () => {
+      cancelled = true;
+      ro.disconnect();
+    };
+  }, [positionIndicator]);
+
   return (
     <div
+      ref={trackRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={`inline-flex items-center rounded-[7px] bg-[var(--bg-muted)] p-0.5 ${className}`}
+      className={`relative inline-flex items-center rounded-[var(--radius-sm)] bg-[var(--bg-well)] shadow-[var(--shadow-inset-well)] ring-1 ring-inset ring-[var(--border-hairline)] p-0.5 ${className}`}
     >
+      <span
+        ref={indicatorRef}
+        aria-hidden="true"
+        style={{ opacity: 0 }}
+        className="pointer-events-none absolute left-0 top-0.5 bottom-0.5 z-0 rounded-[var(--radius-xs)] bg-[var(--bg-surface)] shadow-[var(--shadow-control)] transition-[transform,width] duration-220 ease-[var(--ease-spring)]"
+      />
       {options.map((opt) => {
         const active = opt.value === value;
         return (
           <button
             key={opt.value}
+            ref={(el) => {
+              if (el) tabRefs.current.set(opt.value, el);
+              else tabRefs.current.delete(opt.value);
+            }}
             type="button"
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-[5px] transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-[var(--radius-xs)] transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] ${
               active
-                ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-xs"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                ? "text-[var(--text-primary)] font-semibold"
+                : "text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]"
             }`}
           >
             <span>{opt.label}</span>
@@ -198,18 +284,24 @@ export function SwitchToggle({
       aria-label={ariaLabel ?? label}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-        size === "sm" ? "h-[18px] w-8" : "h-5 w-9"
-      } ${checked ? "bg-[var(--accent-brand)]" : "bg-[var(--border-strong)]"}`}
+      className={`group relative inline-flex shrink-0 items-center rounded-full shadow-[var(--shadow-inset-well)] ring-1 ring-inset transition-[background-color,box-shadow] duration-180 ease-[var(--ease-snap)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[var(--accent-brand-ring)] ${
+        size === "sm" ? "h-[19px] w-[34px]" : "h-[22px] w-10"
+      } ${
+        checked
+          ? "bg-[var(--accent-brand)] ring-black/10"
+          : "bg-[var(--border-strong)] ring-[var(--border-hairline)]"
+      }`}
     >
       <span
-        className={`inline-block transform rounded-full bg-white shadow-xs transition-transform ${
-          size === "sm" ? "h-3.5 w-3.5" : "h-3.5 w-3.5"
+        className={`inline-block rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.22)] transition-[transform,width] duration-220 ease-[var(--ease-spring)] ${
+          size === "sm"
+            ? "h-[15px] w-[15px] group-enabled:group-active:w-[17px]"
+            : "h-[18px] w-[18px] group-enabled:group-active:w-[20px]"
         } ${
           checked
             ? size === "sm"
-              ? "translate-x-[15px]"
-              : "translate-x-[18px]"
+              ? "translate-x-[17px] group-enabled:group-active:translate-x-[15px]"
+              : "translate-x-[20px] group-enabled:group-active:translate-x-[18px]"
             : "translate-x-[2px]"
         }`}
       />
@@ -224,7 +316,10 @@ export function SwitchToggle({
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
         {label ? (
-          <label htmlFor={id} className="text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+          <label
+            htmlFor={id}
+            className="text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+          >
             {label}
           </label>
         ) : null}

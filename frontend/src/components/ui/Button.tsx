@@ -13,15 +13,15 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--accent-brand)] text-[var(--accent-brand-ink)] hover:bg-[var(--accent-brand-hover)] border-transparent shadow-xs disabled:opacity-50",
+    "bg-[var(--accent-brand)] text-[var(--accent-brand-ink)] hover:bg-[var(--accent-brand-hover)] shadow-[var(--shadow-primary-btn)] hover:shadow-[var(--shadow-primary-btn-hover)] disabled:opacity-50 disabled:shadow-none",
   secondary:
-    "bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] border-[var(--border-subtle)] shadow-xs disabled:opacity-50",
+    "bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] shadow-[var(--shadow-control)] hover:shadow-[var(--shadow-control-hover)] disabled:opacity-50 disabled:shadow-none",
   ghost:
-    "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] border-transparent disabled:opacity-50",
+    "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] disabled:opacity-50",
   danger:
-    "bg-red-600 text-white hover:bg-red-700 border-red-600 shadow-xs disabled:opacity-50",
+    "bg-red-600 text-white hover:bg-red-700 shadow-[var(--shadow-danger-btn)] hover:shadow-[var(--shadow-danger-btn-hover)] disabled:opacity-50 disabled:shadow-none",
   "danger-soft":
-    "bg-[var(--status-err-bg)] text-[var(--status-err)] hover:opacity-85 border-transparent disabled:opacity-50",
+    "bg-[var(--status-err-bg)] text-[var(--status-err)] ring-1 ring-inset ring-[var(--status-err-border)] hover:brightness-95 dark:hover:brightness-110 disabled:opacity-50",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -45,10 +45,10 @@ export function Button({
     <button
       type={type}
       disabled={isDisabled}
-      className={`inline-flex items-center justify-center font-medium rounded-[7px] border transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-brand)] ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-medium rounded-[var(--radius-sm)] transition-[background-color,box-shadow,transform,color,opacity,filter] duration-150 ease-[var(--ease-snap)] cursor-pointer enabled:active:scale-[0.98] enabled:active:translate-y-[0.5px] disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[var(--accent-brand-ring)] ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       {...rest}
     >
-      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : icon ? icon : null}
+      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : icon ? icon : null}
       {children}
     </button>
   );

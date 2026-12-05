@@ -15,8 +15,12 @@ const PlaygroundPage = lazy(() => import("./pages/PlaygroundPage"));
 function PageFallback() {
   return (
     <div className="space-y-3 py-4">
-      <div className="h-8 w-48 rounded-lg bg-[var(--bg-muted)] animate-pulse" />
-      <div className="h-44 w-full rounded-xl gw-surface animate-pulse" />
+      <div className="h-8 w-48 rounded-[var(--radius-sm)] gw-skeleton" />
+      <div className="h-44 w-full rounded-[var(--radius-md)] gw-surface p-5 space-y-3">
+        <div className="h-4 w-1/3 rounded-[var(--radius-xs)] gw-skeleton" />
+        <div className="h-10 w-full rounded-[var(--radius-sm)] gw-skeleton" />
+        <div className="h-10 w-5/6 rounded-[var(--radius-sm)] gw-skeleton" />
+      </div>
     </div>
   );
 }

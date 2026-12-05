@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
+import { useAnimatedPresence } from "../../lib/useAnimatedPresence";
 import { Button } from "./Button";
 
 interface ModalProps {
@@ -24,53 +25,67 @@ export function Modal({
   preventOutsideClose = false,
   maxWidthClass = "max-w-md",
 }: ModalProps) {
+  const { isMounted, dataState } = useAnimatedPresence(open, 150);
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px]" />
-        <Dialog.Content
-          onPointerDownOutside={(e) => {
-            if (preventOutsideClose) {
-              e.preventDefault();
-            }
-          }}
-          onEscapeKeyDown={(e) => {
-            if (preventOutsideClose) {
-              e.preventDefault();
-            }
-          }}
-          className={`fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] ${maxWidthClass} max-h-[90dvh] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] shadow-[var(--shadow-elevated)] flex flex-col focus:outline-none`}
-        >
-          <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[var(--border-subtle)] shrink-0">
-            <div>
-              <Dialog.Title className="text-base font-semibold text-[var(--text-primary)]">
-                {title}
-              </Dialog.Title>
-              {description ? (
-                <Dialog.Description className="mt-1 text-xs text-[var(--text-secondary)]">
-                  {description}
-                </Dialog.Description>
-              ) : (
-                <Dialog.Description className="sr-only">{title}</Dialog.Description>
-              )}
+      {isMounted ? (
+        <Dialog.Portal forceMount>
+          <Dialog.Overlay
+            forceMount
+            data-state={dataState}
+            className={`gw-overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] ${
+              dataState === "closed" ? "pointer-events-none" : ""
+            }`}
+          />
+          <Dialog.Content
+            forceMount
+            data-state={dataState}
+            onPointerDownOutside={(e) => {
+              if (preventOutsideClose) {
+                e.preventDefault();
+              }
+            }}
+            onEscapeKeyDown={(e) => {
+              if (preventOutsideClose) {
+                e.preventDefault();
+              }
+            }}
+            className={`gw-modal gw-panel-elevated fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] ${maxWidthClass} max-h-[90dvh] rounded-[var(--radius-lg)] text-[var(--text-primary)] flex flex-col focus:outline-none ${
+              dataState === "closed" ? "pointer-events-none" : ""
+            }`}
+          >
+            <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[var(--border-hairline)] shrink-0">
+              <div>
+                <Dialog.Title className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
+                  {title}
+                </Dialog.Title>
+                {description ? (
+                  <Dialog.Description className="mt-1 text-xs text-[var(--text-secondary)]">
+                    {description}
+                  </Dialog.Description>
+                ) : (
+                  <Dialog.Description className="sr-only">{title}</Dialog.Description>
+                )}
+              </div>
+              {!preventOutsideClose ? (
+                <Dialog.Close
+                  aria-label="关闭弹窗"
+                  className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)]"
+                >
+                  <X className="h-4 w-4" />
+                </Dialog.Close>
+              ) : null}
             </div>
-            {!preventOutsideClose ? (
-              <Dialog.Close
-                aria-label="关闭弹窗"
-                className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </Dialog.Close>
+            <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>
+            {footer ? (
+              <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 rounded-b-[var(--radius-lg)] flex items-center justify-end gap-2.5 shrink-0">
+                {footer}
+              </div>
             ) : null}
-          </div>
-          <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>
-          {footer ? (
-            <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] rounded-b-xl flex items-center justify-end gap-2.5 shrink-0">
-              {footer}
-            </div>
-          ) : null}
-        </Dialog.Content>
-      </Dialog.Portal>
+          </Dialog.Content>
+        </Dialog.Portal>
+      ) : null}
     </Dialog.Root>
   );
 }
@@ -105,7 +120,12 @@ export function ConfirmDialog({
       title={title}
       footer={
         <>
-          <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)} disabled={loading}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            disabled={loading}
+          >
             取消
           </Button>
           <Button variant={variant} size="sm" loading={loading} onClick={() => void onConfirm()}>
@@ -118,7 +138,7 @@ export function ConfirmDialog({
       {error ? (
         <div
           role="alert"
-          className="mt-3 rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)] break-words"
+          className="gw-notice-in mt-3 rounded-[var(--radius-sm)] border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)] break-words"
         >
           {error}
         </div>

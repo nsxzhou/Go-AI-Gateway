@@ -4,11 +4,16 @@ import type { CircuitState, ProtocolMode, TenantStatus, VirtualKeyStatus } from 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 const toneClasses: Record<Tone, string> = {
-  neutral: "bg-[var(--bg-muted)] text-[var(--text-secondary)]",
-  success: "bg-[var(--status-ok-bg)] text-[var(--status-ok)]",
-  warning: "bg-[var(--status-warn-bg)] text-[var(--status-warn)]",
-  danger: "bg-[var(--status-err-bg)] text-[var(--status-err)]",
-  info: "bg-[var(--accent-brand-soft)] text-[var(--accent-brand-text)]",
+  neutral:
+    "bg-[var(--bg-muted)] text-[var(--text-secondary)] ring-1 ring-inset ring-[var(--border-hairline)]",
+  success:
+    "bg-[var(--status-ok-bg)] text-[var(--status-ok)] ring-1 ring-inset ring-[var(--status-ok-border)]",
+  warning:
+    "bg-[var(--status-warn-bg)] text-[var(--status-warn)] ring-1 ring-inset ring-[var(--status-warn-border)]",
+  danger:
+    "bg-[var(--status-err-bg)] text-[var(--status-err)] ring-1 ring-inset ring-[var(--status-err-border)]",
+  info:
+    "bg-[var(--accent-brand-soft)] text-[var(--accent-brand-text)] ring-1 ring-inset ring-[var(--accent-brand-ring)]",
 };
 
 export function Badge({
@@ -24,7 +29,7 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold rounded-[5px] whitespace-nowrap ${toneClasses[tone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-[var(--radius-xs)] whitespace-nowrap ${toneClasses[tone]} ${className}`}
     >
       {dot ? <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" /> : null}
       {children}
@@ -37,19 +42,19 @@ export function CircuitStateBadge({ state }: { state: CircuitState }) {
     case "closed":
       return (
         <Badge tone="success" dot>
-          Closed
+          正常
         </Badge>
       );
     case "half_open":
       return (
         <Badge tone="warning" dot>
-          Half-Open
+          半开探测
         </Badge>
       );
     case "open":
       return (
         <Badge tone="danger" dot>
-          Open
+          已熔断
         </Badge>
       );
   }
@@ -62,7 +67,7 @@ export function TenantStatusBadge({ status }: { status: TenantStatus }) {
     </Badge>
   ) : (
     <Badge tone="neutral" dot>
-      禁用
+      停用
     </Badge>
   );
 }
@@ -78,7 +83,7 @@ export function VirtualKeyStatusBadge({ status }: { status: VirtualKeyStatus }) 
   if (status === "disabled") {
     return (
       <Badge tone="warning" dot>
-        禁用
+        停用
       </Badge>
     );
   }
@@ -91,12 +96,12 @@ export function VirtualKeyStatusBadge({ status }: { status: VirtualKeyStatus }) 
 
 export function ProtocolModeBadge({ mode }: { mode: ProtocolMode }) {
   if (mode === "dual") {
-    return <Badge tone="info">Dual</Badge>;
+    return <Badge tone="info">双协议</Badge>;
   }
   if (mode === "responses_only") {
-    return <Badge tone="neutral">Responses</Badge>;
+    return <Badge tone="neutral">仅 Responses</Badge>;
   }
-  return <Badge tone="neutral">Chat Only</Badge>;
+  return <Badge tone="neutral">仅 Chat</Badge>;
 }
 
 export function HttpStatusBadge({ status }: { status: number }) {
