@@ -207,12 +207,11 @@ func (r *stubRepo) GetChannel(_ context.Context, id uuid.UUID) (domain.Channel, 
 
 func (r *stubRepo) CreateChannel(_ context.Context, in store.CreateChannelInput) (domain.Channel, error) {
 	ch := domain.Channel{
-		ID:           uuid.New(),
-		Name:         in.Name,
-		BaseURL:      in.BaseURL,
-		ProtocolMode: in.ProtocolMode,
-		APIKeyMask:   store.MaskAPIKey(in.PlainAPIKey),
-		Enabled:      in.Enabled,
+		ID:         uuid.New(),
+		Name:       in.Name,
+		BaseURL:    in.BaseURL,
+		APIKeyMask: store.MaskAPIKey(in.PlainAPIKey),
+		Enabled:    in.Enabled,
 	}
 	r.channels[ch.ID] = ch
 	return ch, nil
@@ -251,10 +250,14 @@ func (r *stubRepo) CreateRoute(_ context.Context, in store.CreateRouteInput) (do
 		ID:            uuid.New(),
 		ModelID:       in.ModelID,
 		ChannelID:     in.ChannelID,
+		ProtocolMode:  in.ProtocolMode,
 		Priority:      in.Priority,
 		Weight:        in.Weight,
 		UpstreamModel: in.UpstreamModel,
 		Enabled:       in.Enabled,
+	}
+	if err := rt.Validate(); err != nil {
+		return domain.Route{}, store.ErrInvalidInput
 	}
 	r.routes[rt.ID] = rt
 	return rt, nil
@@ -265,8 +268,23 @@ func (r *stubRepo) UpdateRoute(_ context.Context, id uuid.UUID, in store.UpdateR
 	if !ok {
 		return domain.Route{}, store.ErrNotFound
 	}
+	if in.ProtocolMode != nil {
+		rt.ProtocolMode = *in.ProtocolMode
+	}
+	if in.Priority != nil {
+		rt.Priority = *in.Priority
+	}
 	if in.Weight != nil {
 		rt.Weight = *in.Weight
+	}
+	if in.UpstreamModel != nil {
+		rt.UpstreamModel = strings.TrimSpace(*in.UpstreamModel)
+	}
+	if in.Enabled != nil {
+		rt.Enabled = *in.Enabled
+	}
+	if err := rt.Validate(); err != nil {
+		return domain.Route{}, store.ErrInvalidInput
 	}
 	r.routes[id] = rt
 	return rt, nil
@@ -417,7 +435,7 @@ func TestAdminHandlersLoginVirtualKeyChannelResetAndDashboard(t *testing.T) {
 
 	// 4. Create Channel, mark Open in stub circuit, verify GET exposes open and reset restores closed.
 	chRec := httptest.NewRecorder()
-	eng.ServeHTTP(chRec, httptest.NewRequest(http.MethodPost, "/admin/v1/channels", strings.NewReader(`{"name":"openai","base_url":"https://api.openai.com/v1","protocol_mode":"dual","api_key":"sk-secret-12345678"}`)))
+	eng.ServeHTTP(chRec, httptest.NewRequest(http.MethodPost, "/admin/v1/channels", strings.NewReader(`{"name":"openai","base_url":"https://api.openai.com/v1","api_key":"sk-secret-12345678"}`)))
 	if chRec.Code != http.StatusCreated {
 		t.Fatalf("create channel status=%d body=%s", chRec.Code, chRec.Body.String())
 	}

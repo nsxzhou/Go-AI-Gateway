@@ -29,10 +29,10 @@ _Avoid_: Reconciliation, Post-deduction
 _Avoid_: Deployment
 
 **Channel**:
-指向单个外部模型提供方入口的上游接入配置，承载独立的出站 `api_key`、协议能力与健康熔断状态（路径术语可使用 `Endpoint`，上游映射字段保留 `UpstreamModel`）。
+指向单个外部模型提供方入口的上游接入配置，承载独立的出站 `api_key` 与健康熔断状态（路径术语可使用 `Endpoint`，上游映射字段保留 `UpstreamModel`）。
 
 **Route**:
-将 **Model** 绑定至 **Channel** 的调度规则，承载优先级、权重与可选 `UpstreamModel` 映射。
+将 **Model** 绑定至 **Channel** 的调度规则，承载协议支持模式（`ProtocolMode`）、优先级、权重与可选 `UpstreamModel` 映射。
 
 **Ledger Entry**:
 记录单次 **Settlement** 结果、Token 细分用量、耗时与状态的不可变消费明细，关联所属 **Tenant**、**Virtual Key**、**Model** 与 **Channel**。

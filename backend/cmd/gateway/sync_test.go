@@ -247,13 +247,13 @@ func TestEndToEndControlPlaneAndDataPlaneFailoverPostgresRedis(t *testing.T) {
 	_ = json.Unmarshal(vkRaw, &vkEnv)
 
 	_, ch1Raw := doAdmin(http.MethodPost, "/admin/v1/channels", map[string]any{
-		"name": "e2e-ch1-" + suffix, "base_url": primaryUp.URL, "protocol_mode": "dual", "api_key": "sk-p1-12345678", "enabled": true,
+		"name": "e2e-ch1-" + suffix, "base_url": primaryUp.URL, "api_key": "sk-p1-12345678", "enabled": true,
 	}, sessionCookie)
 	var ch1Env admin.Envelope[admin.ChannelDTO]
 	_ = json.Unmarshal(ch1Raw, &ch1Env)
 
 	_, ch2Raw := doAdmin(http.MethodPost, "/admin/v1/channels", map[string]any{
-		"name": "e2e-ch2-" + suffix, "base_url": backupUp.URL, "protocol_mode": "dual", "api_key": "sk-p2-12345678", "enabled": true,
+		"name": "e2e-ch2-" + suffix, "base_url": backupUp.URL, "api_key": "sk-p2-12345678", "enabled": true,
 	}, sessionCookie)
 	var ch2Env admin.Envelope[admin.ChannelDTO]
 	_ = json.Unmarshal(ch2Raw, &ch2Env)
@@ -269,10 +269,10 @@ func TestEndToEndControlPlaneAndDataPlaneFailoverPostgresRedis(t *testing.T) {
 	})
 
 	doAdmin(http.MethodPost, "/admin/v1/routes", map[string]any{
-		"model_id": mEnv.Data.ID, "channel_id": ch1Env.Data.ID, "priority": 0, "weight": 100, "enabled": true,
+		"model_id": mEnv.Data.ID, "channel_id": ch1Env.Data.ID, "protocol_mode": "dual", "priority": 0, "weight": 100, "enabled": true,
 	}, sessionCookie)
 	doAdmin(http.MethodPost, "/admin/v1/routes", map[string]any{
-		"model_id": mEnv.Data.ID, "channel_id": ch2Env.Data.ID, "priority": 1, "weight": 100, "enabled": true,
+		"model_id": mEnv.Data.ID, "channel_id": ch2Env.Data.ID, "protocol_mode": "dual", "priority": 1, "weight": 100, "enabled": true,
 	}, sessionCookie)
 
 	// 3. Fire two data-plane requests immediately (proves Read-Your-Writes + failover + tripping ch1 Open).

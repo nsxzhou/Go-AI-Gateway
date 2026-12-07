@@ -10,15 +10,14 @@ import {
   updateChannel,
 } from "../api/admin";
 import { ApiClientError } from "../api/client";
-import type { Channel, ProtocolMode } from "../api/types";
-import { Badge, CircuitStateBadge, ProtocolModeBadge } from "../components/ui/Badge";
+import type { Channel } from "../api/types";
+import { Badge, CircuitStateBadge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ActionNotice, EmptyState, ErrorBanner, SkeletonRows } from "../components/ui/Feedback";
 import {
   Field,
   SearchInput,
   SegmentedControl,
-  SelectInput,
   SwitchToggle,
   TextInput,
 } from "../components/ui/FormFields";
@@ -42,7 +41,6 @@ export function ChannelsPage() {
   const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
   const [cName, setCName] = useState("");
   const [cBaseUrl, setCBaseUrl] = useState("https://api.openai.com/v1");
-  const [cProtocolMode, setCProtocolMode] = useState<ProtocolMode>("dual");
   const [cApiKey, setCApiKey] = useState("");
   const [cEnabled, setCEnabled] = useState(true);
   const [cFormError, setCFormError] = useState<string | null>(null);
@@ -118,7 +116,6 @@ export function ChannelsPage() {
         return updateChannel(editingChannel.id, {
           name,
           base_url: baseUrl,
-          protocol_mode: cProtocolMode,
           api_key: apiKey || undefined,
           enabled: cEnabled,
         });
@@ -127,7 +124,6 @@ export function ChannelsPage() {
       return createChannel({
         name,
         base_url: baseUrl,
-        protocol_mode: cProtocolMode,
         api_key: apiKey,
         enabled: cEnabled,
       });
@@ -178,7 +174,6 @@ export function ChannelsPage() {
     setEditingChannel(null);
     setCName("");
     setCBaseUrl("https://api.openai.com/v1");
-    setCProtocolMode("dual");
     setCApiKey("");
     setCEnabled(true);
     setCFormError(null);
@@ -189,7 +184,6 @@ export function ChannelsPage() {
     setEditingChannel(ch);
     setCName(ch.name);
     setCBaseUrl(ch.base_url);
-    setCProtocolMode(ch.protocol_mode);
     setCApiKey("");
     setCEnabled(ch.enabled);
     setCFormError(null);
@@ -329,7 +323,6 @@ export function ChannelsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <ProtocolModeBadge mode={ch.protocol_mode} />
                     <CircuitStateBadge state={ch.circuit_state} />
                     <Link to={`/routing?channel_id=${encodeURIComponent(ch.id)}`}>
                       <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
@@ -374,7 +367,6 @@ export function ChannelsPage() {
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
                   <th className="py-2.5 px-4 font-semibold">渠道名称 / 接口地址</th>
-                  <th className="py-2.5 px-4 font-semibold">协议</th>
                   <th className="py-2.5 px-4 font-semibold">接入密钥</th>
                   <th className="py-2.5 px-4 font-semibold">关联模型</th>
                   <th className="py-2.5 px-4 font-semibold">健康状态</th>
@@ -397,7 +389,6 @@ export function ChannelsPage() {
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <ProtocolModeBadge mode={ch.protocol_mode} />
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-[var(--text-secondary)]">
                         {ch.api_key_mask}
@@ -499,18 +490,6 @@ export function ChannelsPage() {
               onChange={(e) => setCBaseUrl(e.target.value)}
               placeholder="https://api.openai.com/v1"
             />
-          </Field>
-
-          <Field label="支持协议" htmlFor="channel-protocol" required>
-            <SelectInput
-              id="channel-protocol"
-              value={cProtocolMode}
-              onChange={(e) => setCProtocolMode(e.target.value as ProtocolMode)}
-            >
-              <option value="dual">双协议（Chat Completions & Responses）</option>
-              <option value="chat_completions_only">仅 Chat（自动转换 Responses）</option>
-              <option value="responses_only">仅 Responses</option>
-            </SelectInput>
           </Field>
 
           <Field

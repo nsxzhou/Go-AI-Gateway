@@ -13,7 +13,6 @@ describe("CommandPalette", () => {
         id: "c1",
         name: "openai-east-01",
         base_url: "https://api.openai.com/v1",
-        protocol_mode: "dual",
         api_key_mask: "sk-...9a2f",
         enabled: true,
         circuit_state: "closed",

@@ -13,11 +13,11 @@ import {
   updateRoute,
 } from "../api/admin";
 import { ApiClientError } from "../api/client";
-import type { Model, Route } from "../api/types";
+import type { Model, ProtocolMode, Route } from "../api/types";
 import { Badge, CircuitStateBadge, ProtocolModeBadge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ActionNotice, EmptyState, ErrorBanner, SkeletonRows } from "../components/ui/Feedback";
-import { Field, SearchInput, SwitchToggle, TextInput } from "../components/ui/FormFields";
+import { Field, SearchInput, SelectInput, SwitchToggle, TextInput } from "../components/ui/FormFields";
 import { ConfirmDialog } from "../components/ui/Modal";
 import { SlideOver } from "../components/ui/SlideOver";
 
@@ -59,6 +59,7 @@ export function RoutingPage() {
   const [routeTargetModel, setRouteTargetModel] = useState<Model | null>(null);
   const [editingRoute, setEditingRoute] = useState<Route | null>(null);
   const [rSelectedChannels, setRSelectedChannels] = useState<string[]>([]);
+  const [rProtocolMode, setRProtocolMode] = useState<ProtocolMode>("dual");
   const [rPriority, setRPriority] = useState("0");
   const [rWeight, setRWeight] = useState("100");
   const [rUpstreamModel, setRUpstreamModel] = useState("");
@@ -213,6 +214,7 @@ export function RoutingPage() {
       }
       if (editingRoute) {
         return updateRoute(editingRoute.id, {
+          protocol_mode: rProtocolMode,
           priority,
           weight,
           upstream_model: rUpstreamModel.trim(),
@@ -227,6 +229,7 @@ export function RoutingPage() {
         const res = await createRoute({
           model_id: effectiveRouteModel.id,
           channel_id: chId,
+          protocol_mode: rProtocolMode,
           priority,
           weight,
           upstream_model: rUpstreamModel.trim(),
@@ -284,6 +287,7 @@ export function RoutingPage() {
     setRouteTargetModel(activeModel);
     setEditingRoute(null);
     setRSelectedChannels(unboundChannels[0] ? [unboundChannels[0].id] : []);
+    setRProtocolMode("dual");
     setRPriority("0");
     setRWeight("100");
     setRUpstreamModel("");
@@ -304,6 +308,7 @@ export function RoutingPage() {
     } else {
       setRSelectedChannels(available[0] ? [available[0].id] : []);
     }
+    setRProtocolMode("dual");
     setRPriority("0");
     setRWeight("100");
     setRUpstreamModel("");
@@ -316,6 +321,7 @@ export function RoutingPage() {
     setRouteTargetModel(activeModel);
     setEditingRoute(rt);
     setRSelectedChannels([rt.channel_id]);
+    setRProtocolMode(rt.protocol_mode);
     setRPriority(String(rt.priority));
     setRWeight(String(rt.weight));
     setRUpstreamModel(rt.upstream_model);
@@ -612,13 +618,9 @@ export function RoutingPage() {
                                   <span className="text-sm font-semibold text-[var(--text-primary)]">
                                     {ch?.name ?? rt.channel_id}
                                   </span>
-                                  {ch ? (
-                                    <>
-                                      <ProtocolModeBadge mode={ch.protocol_mode} />
-                                      <CircuitStateBadge state={ch.circuit_state} />
-                                    </>
-                                  ) : null}
-                                  {ch?.protocol_mode === "chat_completions_only" ? (
+                                  <ProtocolModeBadge mode={rt.protocol_mode} />
+                                  {ch ? <CircuitStateBadge state={ch.circuit_state} /> : null}
+                                  {rt.protocol_mode === "chat_completions_only" ? (
                                     <Badge tone="info">自动转换 Responses</Badge>
                                   ) : null}
                                 </div>
@@ -792,7 +794,7 @@ export function RoutingPage() {
                         />
                         <span className="font-semibold truncate">{ch.name}</span>
                       </span>
-                      <ProtocolModeBadge mode={ch.protocol_mode} />
+                      <CircuitStateBadge state={ch.circuit_state} />
                     </label>
                   );
                 })}
@@ -806,6 +808,18 @@ export function RoutingPage() {
               </strong>
             </div>
           )}
+
+          <Field label="支持协议" htmlFor="route-protocol" required>
+            <SelectInput
+              id="route-protocol"
+              value={rProtocolMode}
+              onChange={(e) => setRProtocolMode(e.target.value as ProtocolMode)}
+            >
+              <option value="dual">双协议（Chat Completions & Responses）</option>
+              <option value="chat_completions_only">仅 Chat（自动转换 Responses）</option>
+              <option value="responses_only">仅 Responses</option>
+            </SelectInput>
+          </Field>
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="优先级" htmlFor="route-priority" hint="0 为最高" required>

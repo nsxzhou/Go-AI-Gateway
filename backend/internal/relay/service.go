@@ -863,13 +863,9 @@ func (s *Service) recordLedger(
 }
 
 func buildUpstreamURL(baseURL, inboundEndpoint string, translatedToResponses bool) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	targetEndpoint := inboundEndpoint
 	if translatedToResponses {
 		targetEndpoint = domain.EndpointChatCompletions
 	}
-	if strings.HasSuffix(trimmed, "/v1") {
-		return trimmed + strings.TrimPrefix(targetEndpoint, "/v1")
-	}
-	return trimmed + targetEndpoint
+	return domain.BuildUpstreamEndpointURL(baseURL, targetEndpoint)
 }

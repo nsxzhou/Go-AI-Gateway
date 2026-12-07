@@ -81,56 +81,64 @@ func TestVirtualKeyUsabilityAndModels(t *testing.T) {
 	}
 }
 
-func TestChannelProtocolCapabilitiesAndRouteMapping(t *testing.T) {
-	base := Channel{
+func TestRouteProtocolCapabilitiesAndMapping(t *testing.T) {
+	ch := Channel{
 		ID:              uuid.New(),
 		Name:            "openai-compat",
 		BaseURL:         "https://api.example.com/v1",
-		ProtocolMode:    ProtocolChatCompletionsOnly,
 		EncryptedAPIKey: []byte("cipher"),
 		APIKeyNonce:     make([]byte, 12),
 		APIKeyMask:      "sk-...1234",
 		Enabled:         true,
 	}
+	if err := ch.Validate(); err != nil {
+		t.Fatalf("Channel Validate failed: %v", err)
+	}
+
+	base := Route{
+		ID:           uuid.New(),
+		ModelID:      uuid.New(),
+		ChannelID:    ch.ID,
+		ProtocolMode: ProtocolChatCompletionsOnly,
+		Priority:     0,
+		Weight:       100,
+		Enabled:      true,
+	}
 	if err := base.Validate(); err != nil {
-		t.Fatalf("Validate failed: %v", err)
+		t.Fatalf("Route Validate failed: %v", err)
 	}
 	if !base.SupportsNativeEndpoint(EndpointChatCompletions) || base.SupportsNativeEndpoint(EndpointResponses) {
 		t.Fatal("unexpected native support for chat_completions_only")
 	}
 	if !base.CanServeEndpoint(EndpointResponses) {
-		t.Fatal("chat_completions_only channel must serve /v1/responses via fallback translation")
+		t.Fatal("chat_completions_only route must serve /v1/responses via fallback translation")
 	}
 
 	respOnly := base
 	respOnly.ProtocolMode = ProtocolResponsesOnly
 	if respOnly.CanServeEndpoint(EndpointChatCompletions) || !respOnly.CanServeEndpoint(EndpointResponses) {
-		t.Fatal("responses_only channel should serve /v1/responses only")
+		t.Fatal("responses_only route should serve /v1/responses only")
 	}
 
 	dual := base
 	dual.ProtocolMode = ProtocolDual
 	if !dual.SupportsNativeEndpoint(EndpointChatCompletions) || !dual.SupportsNativeEndpoint(EndpointResponses) {
-		t.Fatal("dual channel should natively support both endpoints")
+		t.Fatal("dual route should natively support both endpoints")
 	}
 
-	r := Route{
-		ID:        uuid.New(),
-		ModelID:   uuid.New(),
-		ChannelID: base.ID,
-		Priority:  0,
-		Weight:    100,
-		Enabled:   true,
-	}
-	if err := r.Validate(); err != nil {
-		t.Fatalf("Route Validate failed: %v", err)
-	}
-	if got := r.EffectiveUpstreamModel("gpt-4o"); got != "gpt-4o" {
+	if got := base.EffectiveUpstreamModel("gpt-4o"); got != "gpt-4o" {
 		t.Fatalf("EffectiveUpstreamModel = %q, want gpt-4o", got)
 	}
-	r.UpstreamModel = "gpt-4o-2024-11-20"
-	if got := r.EffectiveUpstreamModel("gpt-4o"); got != "gpt-4o-2024-11-20" {
+	base.UpstreamModel = "gpt-4o-2024-11-20"
+	if got := base.EffectiveUpstreamModel("gpt-4o"); got != "gpt-4o-2024-11-20" {
 		t.Fatalf("EffectiveUpstreamModel = %q, want mapped model", got)
+	}
+
+	if got := BuildUpstreamEndpointURL("https://api.openai.com/v1/", EndpointModels); got != "https://api.openai.com/v1/models" {
+		t.Fatalf("BuildUpstreamEndpointURL with /v1 = %q", got)
+	}
+	if got := BuildUpstreamEndpointURL("https://api.openai.com", EndpointModels); got != "https://api.openai.com/v1/models" {
+		t.Fatalf("BuildUpstreamEndpointURL without /v1 = %q", got)
 	}
 }
 

@@ -88,8 +88,8 @@ func TestPostgresLedgerBatchIdempotencyAndTenantQuotaAccumulation(t *testing.T) 
 		t.Fatalf("seed model failed: %v", err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO channels (id, name, base_url, protocol_mode, encrypted_api_key, api_key_nonce, api_key_mask, enabled)
-		VALUES ($1, $2, 'https://mock.local/v1', 'dual', '\x01'::bytea, decode('000102030405060708090a0b', 'hex'), 'sk-...test', true)`,
+		INSERT INTO channels (id, name, base_url, encrypted_api_key, api_key_nonce, api_key_mask, enabled)
+		VALUES ($1, $2, 'https://mock.local/v1', '\x01'::bytea, decode('000102030405060708090a0b', 'hex'), 'sk-...test', true)`,
 		channelID, "ch-ledger-"+channelID.String()[:8],
 	)
 	if err != nil {

@@ -41,7 +41,6 @@ func TestBuildRoutingSnapshotSortingDecryptionAndRedaction(t *testing.T) {
 		ID:              uuid.New(),
 		Name:            "openai-primary",
 		BaseURL:         "https://api.openai.com/v1",
-		ProtocolMode:    domain.ProtocolDual,
 		EncryptedAPIKey: encKey,
 		APIKeyNonce:     nonce,
 		APIKeyMask:      mask,
@@ -51,16 +50,15 @@ func TestBuildRoutingSnapshotSortingDecryptionAndRedaction(t *testing.T) {
 		ID:              uuid.New(),
 		Name:            "broken-disabled",
 		BaseURL:         "https://broken.example.com/v1",
-		ProtocolMode:    domain.ProtocolChatCompletionsOnly,
 		EncryptedAPIKey: []byte("corrupted-ciphertext"),
 		APIKeyNonce:     make([]byte, 12),
 		APIKeyMask:      "sk-...0000",
 		Enabled:         false,
 	}
 
-	routeLowPriority := domain.Route{ID: uuid.New(), ModelID: modelA.ID, ChannelID: chEnabled.ID, Priority: 5, Weight: 100, Enabled: true}
-	routeHighPriority := domain.Route{ID: uuid.New(), ModelID: modelA.ID, ChannelID: chEnabled.ID, Priority: 1, Weight: 50, Enabled: true}
-	routeDisabled := domain.Route{ID: uuid.New(), ModelID: modelA.ID, ChannelID: chEnabled.ID, Priority: 0, Weight: 100, Enabled: false}
+	routeLowPriority := domain.Route{ID: uuid.New(), ModelID: modelA.ID, ChannelID: chEnabled.ID, ProtocolMode: domain.ProtocolDual, Priority: 5, Weight: 100, Enabled: true}
+	routeHighPriority := domain.Route{ID: uuid.New(), ModelID: modelA.ID, ChannelID: chEnabled.ID, ProtocolMode: domain.ProtocolDual, Priority: 1, Weight: 50, Enabled: true}
+	routeDisabled := domain.Route{ID: uuid.New(), ModelID: modelA.ID, ChannelID: chEnabled.ID, ProtocolMode: domain.ProtocolChatCompletionsOnly, Priority: 0, Weight: 100, Enabled: false}
 
 	sum := sha256.Sum256([]byte("gw-vk-testkey"))
 	vk := domain.VirtualKey{

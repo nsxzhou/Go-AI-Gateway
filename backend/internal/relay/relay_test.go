@@ -31,8 +31,8 @@ func (r *stubResolver) ResolveModel(_ context.Context, modelName string) (domain
 func (r *stubResolver) PlanTargets(_ context.Context, model domain.Model, endpoint string) ([]UpstreamTarget, error) {
 	var out []UpstreamTarget
 	for _, t := range r.targets[model.ID] {
-		ch := domain.Channel{ProtocolMode: t.ProtocolMode}
-		if ch.CanServeEndpoint(endpoint) {
+		rt := domain.Route{ProtocolMode: t.ProtocolMode}
+		if rt.CanServeEndpoint(endpoint) {
 			out = append(out, t)
 		}
 	}

@@ -13,7 +13,17 @@ import (
 const (
 	EndpointChatCompletions = "/v1/chat/completions"
 	EndpointResponses       = "/v1/responses"
+	EndpointModels          = "/v1/models"
 )
+
+// BuildUpstreamEndpointURL resolves baseURL + endpoint while avoiding duplicate /v1 prefixes.
+func BuildUpstreamEndpointURL(baseURL, endpoint string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(trimmed, "/v1") && strings.HasPrefix(endpoint, "/v1/") {
+		return trimmed + strings.TrimPrefix(endpoint, "/v1")
+	}
+	return trimmed + endpoint
+}
 
 // TenantStatus represents the lifecycle state of a Tenant.
 type TenantStatus string
@@ -157,7 +167,7 @@ func (m Model) Validate() error {
 	return nil
 }
 
-// ProtocolMode defines which OpenAI endpoints an upstream Channel supports natively.
+// ProtocolMode defines which OpenAI endpoints a Route's upstream target supports natively.
 type ProtocolMode string
 
 const (
@@ -171,39 +181,17 @@ func (p ProtocolMode) Valid() bool {
 	return p == ProtocolChatCompletionsOnly || p == ProtocolResponsesOnly || p == ProtocolDual
 }
 
-// Channel represents an upstream model service entry with encrypted credentials and protocol capability.
+// Channel represents an upstream model service entry with encrypted credentials.
 type Channel struct {
 	ID              uuid.UUID
 	Name            string
 	BaseURL         string
-	ProtocolMode    ProtocolMode
 	EncryptedAPIKey []byte
 	APIKeyNonce     []byte
 	APIKeyMask      string
 	Enabled         bool
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
-}
-
-// SupportsNativeEndpoint reports whether the Channel natively accepts the given data-plane endpoint.
-func (c Channel) SupportsNativeEndpoint(endpoint string) bool {
-	switch endpoint {
-	case EndpointChatCompletions:
-		return c.ProtocolMode == ProtocolChatCompletionsOnly || c.ProtocolMode == ProtocolDual
-	case EndpointResponses:
-		return c.ProtocolMode == ProtocolResponsesOnly || c.ProtocolMode == ProtocolDual
-	default:
-		return false
-	}
-}
-
-// CanServeEndpoint reports whether the gateway can route endpoint to this Channel
-// either natively or via Responses -> Chat Completions fallback translation.
-func (c Channel) CanServeEndpoint(endpoint string) bool {
-	if c.SupportsNativeEndpoint(endpoint) {
-		return true
-	}
-	return endpoint == EndpointResponses && c.ProtocolMode == ProtocolChatCompletionsOnly
 }
 
 // Validate checks domain invariants for Channel.
@@ -215,26 +203,45 @@ func (c Channel) Validate() error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("channel base_url: %w", ErrInvalidChannel)
 	}
-	if !c.ProtocolMode.Valid() {
-		return fmt.Errorf("channel protocol_mode %q: %w", c.ProtocolMode, ErrInvalidProtocolMode)
-	}
 	if len(c.EncryptedAPIKey) == 0 || len(c.APIKeyNonce) != 12 || strings.TrimSpace(c.APIKeyMask) == "" {
 		return fmt.Errorf("channel credentials: %w", ErrInvalidChannel)
 	}
 	return nil
 }
 
-// Route binds a logical Model to an upstream Channel with priority, weight, and optional model mapping.
+// Route binds a logical Model to an upstream Channel with protocol mode, priority, weight, and optional model mapping.
 type Route struct {
 	ID            uuid.UUID
 	ModelID       uuid.UUID
 	ChannelID     uuid.UUID
+	ProtocolMode  ProtocolMode
 	Priority      int32
 	Weight        int32
 	UpstreamModel string
 	Enabled       bool
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+// SupportsNativeEndpoint reports whether the Route's upstream target natively accepts endpoint.
+func (r Route) SupportsNativeEndpoint(endpoint string) bool {
+	switch endpoint {
+	case EndpointChatCompletions:
+		return r.ProtocolMode == ProtocolChatCompletionsOnly || r.ProtocolMode == ProtocolDual
+	case EndpointResponses:
+		return r.ProtocolMode == ProtocolResponsesOnly || r.ProtocolMode == ProtocolDual
+	default:
+		return false
+	}
+}
+
+// CanServeEndpoint reports whether the gateway can dispatch endpoint via this Route
+// either natively or via Responses -> Chat Completions fallback translation.
+func (r Route) CanServeEndpoint(endpoint string) bool {
+	if r.SupportsNativeEndpoint(endpoint) {
+		return true
+	}
+	return endpoint == EndpointResponses && r.ProtocolMode == ProtocolChatCompletionsOnly
 }
 
 // EffectiveUpstreamModel returns UpstreamModel when set, falling back to logicalModelName.
@@ -249,6 +256,9 @@ func (r Route) EffectiveUpstreamModel(logicalModelName string) string {
 func (r Route) Validate() error {
 	if r.ModelID == uuid.Nil || r.ChannelID == uuid.Nil {
 		return fmt.Errorf("route model_id/channel_id: %w", ErrInvalidRoute)
+	}
+	if !r.ProtocolMode.Valid() {
+		return fmt.Errorf("route protocol_mode %q: %w", r.ProtocolMode, ErrInvalidProtocolMode)
 	}
 	if r.Priority < 0 || r.Weight <= 0 {
 		return fmt.Errorf("route priority/weight: %w", ErrInvalidRoute)

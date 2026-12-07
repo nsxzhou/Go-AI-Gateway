@@ -45,7 +45,6 @@ func (c ResolvedChannel) LogValue() slog.Value {
 		slog.String("id", c.ID.String()),
 		slog.String("name", c.Name),
 		slog.String("base_url", c.BaseURL),
-		slog.String("protocol_mode", string(c.ProtocolMode)),
 		slog.String("api_key_mask", c.APIKeyMask),
 		slog.Bool("enabled", c.Enabled),
 	)
@@ -53,8 +52,8 @@ func (c ResolvedChannel) LogValue() slog.Value {
 
 // String returns a redacted representation safe for diagnostics.
 func (c ResolvedChannel) String() string {
-	return fmt.Sprintf("Channel{id=%s name=%s mode=%s mask=%s enabled=%t}",
-		c.ID, c.Name, c.ProtocolMode, c.APIKeyMask, c.Enabled)
+	return fmt.Sprintf("Channel{id=%s name=%s mask=%s enabled=%t}",
+		c.ID, c.Name, c.APIKeyMask, c.Enabled)
 }
 
 // RoutingSnapshot is an immutable point-in-time read view of control-plane entities.
@@ -337,7 +336,7 @@ func queryModels(ctx context.Context, tx pgx.Tx) ([]domain.Model, error) {
 
 func queryChannels(ctx context.Context, tx pgx.Tx) ([]domain.Channel, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id, name, base_url, protocol_mode, encrypted_api_key,
+		SELECT id, name, base_url, encrypted_api_key,
 		       api_key_nonce, api_key_mask, enabled, created_at, updated_at
 		FROM channels`)
 	if err != nil {
@@ -348,14 +347,12 @@ func queryChannels(ctx context.Context, tx pgx.Tx) ([]domain.Channel, error) {
 	var out []domain.Channel
 	for rows.Next() {
 		var c domain.Channel
-		var mode string
 		if err := rows.Scan(
-			&c.ID, &c.Name, &c.BaseURL, &mode, &c.EncryptedAPIKey,
+			&c.ID, &c.Name, &c.BaseURL, &c.EncryptedAPIKey,
 			&c.APIKeyNonce, &c.APIKeyMask, &c.Enabled, &c.CreatedAt, &c.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan channel: %w", err)
 		}
-		c.ProtocolMode = domain.ProtocolMode(mode)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -363,7 +360,7 @@ func queryChannels(ctx context.Context, tx pgx.Tx) ([]domain.Channel, error) {
 
 func queryRoutes(ctx context.Context, tx pgx.Tx) ([]domain.Route, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id, model_id, channel_id, priority, weight, upstream_model,
+		SELECT id, model_id, channel_id, protocol_mode, priority, weight, upstream_model,
 		       enabled, created_at, updated_at
 		FROM routes`)
 	if err != nil {
@@ -374,12 +371,14 @@ func queryRoutes(ctx context.Context, tx pgx.Tx) ([]domain.Route, error) {
 	var out []domain.Route
 	for rows.Next() {
 		var r domain.Route
+		var mode string
 		if err := rows.Scan(
-			&r.ID, &r.ModelID, &r.ChannelID, &r.Priority, &r.Weight,
+			&r.ID, &r.ModelID, &r.ChannelID, &mode, &r.Priority, &r.Weight,
 			&r.UpstreamModel, &r.Enabled, &r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan route: %w", err)
 		}
+		r.ProtocolMode = domain.ProtocolMode(mode)
 		out = append(out, r)
 	}
 	return out, rows.Err()

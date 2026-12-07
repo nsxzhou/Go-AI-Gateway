@@ -273,11 +273,11 @@ func seedFixtures(client *http.Client, cfg runnerConfig) (seededFixtures, error)
 		return seededFixtures{}, fmt.Errorf("missing gw_admin_token cookie after login")
 	}
 
-	chDualID, err := ensureChannel(client, cfg.GoURL, token, "bench-mock-dual", cfg.MockUpstreamURL, "dual")
+	chDualID, err := ensureChannel(client, cfg.GoURL, token, "bench-mock-dual", cfg.MockUpstreamURL)
 	if err != nil {
 		return seededFixtures{}, err
 	}
-	chChatID, err := ensureChannel(client, cfg.GoURL, token, "bench-mock-chat", cfg.MockUpstreamURL, "chat_completions_only")
+	chChatID, err := ensureChannel(client, cfg.GoURL, token, "bench-mock-chat", cfg.MockUpstreamURL)
 	if err != nil {
 		return seededFixtures{}, err
 	}
@@ -289,10 +289,10 @@ func seedFixtures(client *http.Client, cfg runnerConfig) (seededFixtures, error)
 	if err != nil {
 		return seededFixtures{}, err
 	}
-	if err := ensureRoute(client, cfg.GoURL, token, mDualID, chDualID); err != nil {
+	if err := ensureRoute(client, cfg.GoURL, token, mDualID, chDualID, "dual"); err != nil {
 		return seededFixtures{}, err
 	}
-	if err := ensureRoute(client, cfg.GoURL, token, mTransID, chChatID); err != nil {
+	if err := ensureRoute(client, cfg.GoURL, token, mTransID, chChatID, "chat_completions_only"); err != nil {
 		return seededFixtures{}, err
 	}
 
@@ -356,7 +356,7 @@ func adminJSON(client *http.Client, method, url, token string, body any, out any
 	return nil
 }
 
-func ensureChannel(client *http.Client, baseURL, token, name, upstreamURL, mode string) (string, error) {
+func ensureChannel(client *http.Client, baseURL, token, name, upstreamURL string) (string, error) {
 	var list struct {
 		Data []struct {
 			ID   string `json:"id"`
@@ -377,11 +377,10 @@ func ensureChannel(client *http.Client, baseURL, token, name, upstreamURL, mode 
 		} `json:"data"`
 	}
 	err := adminJSON(client, http.MethodPost, baseURL+"/admin/v1/channels", token, map[string]any{
-		"name":          name,
-		"base_url":      upstreamURL,
-		"protocol_mode": mode,
-		"api_key":       "sk-bench-mock-key",
-		"enabled":       true,
+		"name":     name,
+		"base_url": upstreamURL,
+		"api_key":  "sk-bench-mock-key",
+		"enabled":  true,
 	}, &created)
 	return created.Data.ID, err
 }
@@ -413,7 +412,7 @@ func ensureModel(client *http.Client, baseURL, token, name string) (string, erro
 	return created.Data.ID, err
 }
 
-func ensureRoute(client *http.Client, baseURL, token, modelID, channelID string) error {
+func ensureRoute(client *http.Client, baseURL, token, modelID, channelID, mode string) error {
 	var list struct {
 		Data []struct {
 			ModelID   string `json:"model_id"`
@@ -429,11 +428,12 @@ func ensureRoute(client *http.Client, baseURL, token, modelID, channelID string)
 		}
 	}
 	return adminJSON(client, http.MethodPost, baseURL+"/admin/v1/routes", token, map[string]any{
-		"model_id":   modelID,
-		"channel_id": channelID,
-		"priority":   0,
-		"weight":     100,
-		"enabled":    true,
+		"model_id":      modelID,
+		"channel_id":    channelID,
+		"protocol_mode": mode,
+		"priority":      0,
+		"weight":        100,
+		"enabled":       true,
 	}, nil)
 }
 

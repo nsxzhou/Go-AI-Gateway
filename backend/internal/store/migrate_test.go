@@ -76,6 +76,8 @@ func TestMigrationsRepeatabilityAndSchema(t *testing.T) {
 	assertNullableColumn(t, ctx, db, "tenants", "total_quota_tokens", true)
 	assertNullableColumn(t, ctx, db, "ledger_entries", "model_id", true)
 	assertNullableColumn(t, ctx, db, "ledger_entries", "channel_id", true)
+	assertNullableColumn(t, ctx, db, "routes", "protocol_mode", false)
+	assertColumnMissing(t, ctx, db, "channels", "protocol_mode")
 	assertColumnMissing(t, ctx, db, "ledger_entries", "cost_usd")
 	assertColumnMissing(t, ctx, db, "routes", "price_multiplier")
 	assertColumnMissing(t, ctx, db, "models", "input_price_per_1m")

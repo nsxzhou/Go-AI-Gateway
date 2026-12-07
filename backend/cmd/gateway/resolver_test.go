@@ -14,36 +14,35 @@ import (
 
 func TestSnapshotRouteResolver(t *testing.T) {
 	model := domain.Model{ID: uuid.New(), Name: "gpt-4o", Enabled: true}
+	chatOnlyModel := domain.Model{ID: uuid.New(), Name: "deepseek-chat", Enabled: true}
 	disabledModel := domain.Model{ID: uuid.New(), Name: "legacy", Enabled: false}
 
 	chRespOnly := domain.Channel{
-		ID:           uuid.New(),
-		Name:         "resp-only",
-		BaseURL:      "https://resp.example.com/v1",
-		ProtocolMode: domain.ProtocolResponsesOnly,
-		Enabled:      true,
+		ID:      uuid.New(),
+		Name:    "resp-only",
+		BaseURL: "https://resp.example.com/v1",
+		Enabled: true,
 	}
 	chChatOnly := domain.Channel{
-		ID:           uuid.New(),
-		Name:         "chat-only",
-		BaseURL:      "https://chat.example.com/v1",
-		ProtocolMode: domain.ProtocolChatCompletionsOnly,
-		Enabled:      true,
+		ID:      uuid.New(),
+		Name:    "chat-only",
+		BaseURL: "https://chat.example.com/v1",
+		Enabled: true,
 	}
 	chDisabled := domain.Channel{
-		ID:           uuid.New(),
-		Name:         "disabled-ch",
-		BaseURL:      "https://off.example.com/v1",
-		ProtocolMode: domain.ProtocolDual,
-		Enabled:      false,
+		ID:      uuid.New(),
+		Name:    "disabled-ch",
+		BaseURL: "https://off.example.com/v1",
+		Enabled: false,
 	}
 
 	snap := &store.RoutingSnapshot{
 		ModelsByName: map[string]domain.Model{
 			model.Name:         model,
+			chatOnlyModel.Name: chatOnlyModel,
 			disabledModel.Name: disabledModel,
 		},
-		EnabledModels: []domain.Model{model},
+		EnabledModels: []domain.Model{chatOnlyModel, model},
 		ChannelsByID: map[uuid.UUID]store.ResolvedChannel{
 			chRespOnly.ID: store.NewResolvedChannel(chRespOnly, "sk-resp"),
 			chChatOnly.ID: store.NewResolvedChannel(chChatOnly, "sk-chat"),
@@ -51,9 +50,13 @@ func TestSnapshotRouteResolver(t *testing.T) {
 		},
 		RoutesByModelID: map[uuid.UUID][]domain.Route{
 			model.ID: {
-				{ID: uuid.New(), ModelID: model.ID, ChannelID: chDisabled.ID, Priority: 0, Weight: 100, Enabled: true},
-				{ID: uuid.New(), ModelID: model.ID, ChannelID: chRespOnly.ID, Priority: 1, Weight: 100, UpstreamModel: "gpt-4o-resp", Enabled: true},
-				{ID: uuid.New(), ModelID: model.ID, ChannelID: chChatOnly.ID, Priority: 2, Weight: 100, UpstreamModel: "", Enabled: true},
+				{ID: uuid.New(), ModelID: model.ID, ChannelID: chDisabled.ID, ProtocolMode: domain.ProtocolDual, Priority: 0, Weight: 100, Enabled: true},
+				{ID: uuid.New(), ModelID: model.ID, ChannelID: chRespOnly.ID, ProtocolMode: domain.ProtocolResponsesOnly, Priority: 1, Weight: 100, UpstreamModel: "gpt-4o-resp", Enabled: true},
+				{ID: uuid.New(), ModelID: model.ID, ChannelID: chChatOnly.ID, ProtocolMode: domain.ProtocolChatCompletionsOnly, Priority: 2, Weight: 100, UpstreamModel: "", Enabled: true},
+			},
+			// Same physical Channel (chRespOnly) can simultaneously serve another model as chat_completions_only.
+			chatOnlyModel.ID: {
+				{ID: uuid.New(), ModelID: chatOnlyModel.ID, ChannelID: chRespOnly.ID, ProtocolMode: domain.ProtocolChatCompletionsOnly, Priority: 0, Weight: 100, Enabled: true},
 			},
 		},
 	}
@@ -66,7 +69,7 @@ func TestSnapshotRouteResolver(t *testing.T) {
 
 	// /v1/chat/completions must skip responses_only and disabled channels, landing on chat_completions_only.
 	chatTargets, err := resolver.PlanTargets(context.Background(), model, domain.EndpointChatCompletions)
-	if err != nil || len(chatTargets) != 1 || chatTargets[0].ChannelID != chChatOnly.ID || chatTargets[0].UpstreamModel != "gpt-4o" {
+	if err != nil || len(chatTargets) != 1 || chatTargets[0].ChannelID != chChatOnly.ID || chatTargets[0].UpstreamModel != "gpt-4o" || chatTargets[0].ProtocolMode != domain.ProtocolChatCompletionsOnly {
 		t.Fatalf("unexpected chat targets: %+v err=%v", chatTargets, err)
 	}
 
@@ -74,6 +77,12 @@ func TestSnapshotRouteResolver(t *testing.T) {
 	respTargets, err := resolver.PlanTargets(context.Background(), model, domain.EndpointResponses)
 	if err != nil || len(respTargets) != 2 || respTargets[0].ChannelID != chRespOnly.ID || respTargets[1].ChannelID != chChatOnly.ID {
 		t.Fatalf("unexpected responses targets: %+v err=%v", respTargets, err)
+	}
+
+	// Verify per-route protocol independence on the same Channel.
+	mixedTargets, err := resolver.PlanTargets(context.Background(), chatOnlyModel, domain.EndpointChatCompletions)
+	if err != nil || len(mixedTargets) != 1 || mixedTargets[0].ChannelID != chRespOnly.ID || mixedTargets[0].ProtocolMode != domain.ProtocolChatCompletionsOnly {
+		t.Fatalf("expected same channel to serve chat_completions_only route: %+v err=%v", mixedTargets, err)
 	}
 
 	vk := domain.VirtualKey{AllowedModels: []string{"gpt-4o", "legacy"}}

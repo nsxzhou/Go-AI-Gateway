@@ -377,10 +377,10 @@ class AppState:
             )
             m_rows = await conn.fetch("SELECT id, name, enabled FROM models")
             c_rows = await conn.fetch(
-                "SELECT id, name, base_url, protocol_mode, encrypted_api_key, api_key_nonce, enabled FROM channels"
+                "SELECT id, name, base_url, encrypted_api_key, api_key_nonce, enabled FROM channels"
             )
             r_rows = await conn.fetch(
-                "SELECT id, model_id, channel_id, priority, weight, upstream_model, enabled FROM routes ORDER BY priority ASC, id ASC"
+                "SELECT id, model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled FROM routes ORDER BY priority ASC, id ASC"
             )
 
         tenants = {row["id"]: dict(row) for row in t_rows}
@@ -615,7 +615,7 @@ async def _handle_inference(request: Request, endpoint: str) -> Response:
         ch = snap.channels_by_id.get(rt["channel_id"])
         if ch is None or not ch["enabled"]:
             continue
-        pm = ch["protocol_mode"]
+        pm = rt["protocol_mode"]
         if endpoint == "/v1/chat/completions" and pm not in ("chat_completions_only", "dual"):
             continue
         if endpoint == "/v1/responses" and pm not in ("responses_only", "dual"):

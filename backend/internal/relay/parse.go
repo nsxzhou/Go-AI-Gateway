@@ -78,7 +78,7 @@ func ParseInboundRequest(endpoint string, body io.Reader, maxBodyBytes int64, de
 func (r *ParsedInboundRequest) BuildUpstreamPayload(target UpstreamTarget) (payload []byte, translatedToResponses bool, err error) {
 	if r.Endpoint == domain.EndpointChatCompletions {
 		if target.ProtocolMode != domain.ProtocolChatCompletionsOnly && target.ProtocolMode != domain.ProtocolDual {
-			return nil, false, NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "selected channel does not support /v1/chat/completions")
+			return nil, false, NewGatewayError(http.StatusBadGateway, ErrTypeUpstream, ErrCodeUpstreamError, "selected route does not support /v1/chat/completions")
 		}
 		out, err := buildSameProtocolPayload(r.rawFields, target.UpstreamModel, r.Stream, true)
 		return out, false, err
@@ -471,7 +471,7 @@ func parseResponsesTools(raw json.RawMessage) ([]CanonicalTool, error) {
 				Type:       ErrTypeInvalidRequest,
 				Code:       ErrCodeUnsupportedTool,
 				Param:      "tools",
-				Message:    fmt.Sprintf("tool type %q is not supported on chat_completions_only channels; only 'function' tools can be translated", item.Type),
+				Message:    fmt.Sprintf("tool type %q is not supported on chat_completions_only routes; only 'function' tools can be translated", item.Type),
 			}
 		}
 		fn := CanonicalFunctionSpec{
@@ -522,7 +522,7 @@ func parseResponsesToolChoice(raw json.RawMessage) (any, error) {
 			"function": map[string]string{"name": name},
 		}, nil
 	}
-	return nil, NewGatewayError(http.StatusBadRequest, ErrTypeInvalidRequest, ErrCodeUnsupportedTool, fmt.Sprintf("tool_choice type %q is not supported on chat_completions_only channels", obj.Type))
+	return nil, NewGatewayError(http.StatusBadRequest, ErrTypeInvalidRequest, ErrCodeUnsupportedTool, fmt.Sprintf("tool_choice type %q is not supported on chat_completions_only routes", obj.Type))
 }
 
 func parseResponsesTextFormat(raw json.RawMessage) (*CanonicalTextFormat, error) {

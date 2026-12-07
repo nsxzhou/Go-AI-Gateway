@@ -279,19 +279,17 @@ func (h *Handler) UpdateModel(c *gin.Context) {
 }
 
 type createChannelRequest struct {
-	Name         string              `json:"name"`
-	BaseURL      string              `json:"base_url"`
-	ProtocolMode domain.ProtocolMode `json:"protocol_mode"`
-	APIKey       string              `json:"api_key"`
-	Enabled      *bool               `json:"enabled"`
+	Name    string `json:"name"`
+	BaseURL string `json:"base_url"`
+	APIKey  string `json:"api_key"`
+	Enabled *bool  `json:"enabled"`
 }
 
 type updateChannelRequest struct {
-	Name         *string              `json:"name"`
-	BaseURL      *string              `json:"base_url"`
-	ProtocolMode *domain.ProtocolMode `json:"protocol_mode"`
-	APIKey       *string              `json:"api_key"`
-	Enabled      *bool                `json:"enabled"`
+	Name    *string `json:"name"`
+	BaseURL *string `json:"base_url"`
+	APIKey  *string `json:"api_key"`
+	Enabled *bool   `json:"enabled"`
 }
 
 // ListChannels handles GET /admin/v1/channels, enriching masked channels with live circuit state.
@@ -316,11 +314,10 @@ func (h *Handler) CreateChannel(c *gin.Context) {
 		enabled = *req.Enabled
 	}
 	ch, err := h.repo.CreateChannel(c.Request.Context(), store.CreateChannelInput{
-		Name:         req.Name,
-		BaseURL:      req.BaseURL,
-		ProtocolMode: req.ProtocolMode,
-		PlainAPIKey:  req.APIKey,
-		Enabled:      enabled,
+		Name:        req.Name,
+		BaseURL:     req.BaseURL,
+		PlainAPIKey: req.APIKey,
+		Enabled:     enabled,
 	})
 	if err != nil {
 		writeStoreError(c, err)
@@ -342,11 +339,10 @@ func (h *Handler) UpdateChannel(c *gin.Context) {
 		return
 	}
 	ch, resetCircuit, err := h.repo.UpdateChannel(c.Request.Context(), id, store.UpdateChannelInput{
-		Name:         req.Name,
-		BaseURL:      req.BaseURL,
-		ProtocolMode: req.ProtocolMode,
-		PlainAPIKey:  req.APIKey,
-		Enabled:      req.Enabled,
+		Name:        req.Name,
+		BaseURL:     req.BaseURL,
+		PlainAPIKey: req.APIKey,
+		Enabled:     req.Enabled,
 	})
 	if err != nil {
 		writeStoreError(c, err)
@@ -376,19 +372,21 @@ func (h *Handler) ResetChannelCircuit(c *gin.Context) {
 }
 
 type createRouteRequest struct {
-	ModelID       uuid.UUID `json:"model_id"`
-	ChannelID     uuid.UUID `json:"channel_id"`
-	Priority      *int32    `json:"priority"`
-	Weight        *int32    `json:"weight"`
-	UpstreamModel string    `json:"upstream_model"`
-	Enabled       *bool     `json:"enabled"`
+	ModelID       uuid.UUID           `json:"model_id"`
+	ChannelID     uuid.UUID           `json:"channel_id"`
+	ProtocolMode  domain.ProtocolMode `json:"protocol_mode"`
+	Priority      *int32              `json:"priority"`
+	Weight        *int32              `json:"weight"`
+	UpstreamModel string              `json:"upstream_model"`
+	Enabled       *bool               `json:"enabled"`
 }
 
 type updateRouteRequest struct {
-	Priority      *int32  `json:"priority"`
-	Weight        *int32  `json:"weight"`
-	UpstreamModel *string `json:"upstream_model"`
-	Enabled       *bool   `json:"enabled"`
+	ProtocolMode  *domain.ProtocolMode `json:"protocol_mode"`
+	Priority      *int32               `json:"priority"`
+	Weight        *int32               `json:"weight"`
+	UpstreamModel *string              `json:"upstream_model"`
+	Enabled       *bool                `json:"enabled"`
 }
 
 // ListRoutes handles GET /admin/v1/routes?model_id=...
@@ -421,6 +419,10 @@ func (h *Handler) CreateRoute(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	mode := req.ProtocolMode
+	if mode == "" {
+		mode = domain.ProtocolDual
+	}
 	priority := int32(0)
 	if req.Priority != nil {
 		priority = *req.Priority
@@ -436,6 +438,7 @@ func (h *Handler) CreateRoute(c *gin.Context) {
 	rt, err := h.repo.CreateRoute(c.Request.Context(), store.CreateRouteInput{
 		ModelID:       req.ModelID,
 		ChannelID:     req.ChannelID,
+		ProtocolMode:  mode,
 		Priority:      priority,
 		Weight:        weight,
 		UpstreamModel: req.UpstreamModel,
@@ -461,6 +464,7 @@ func (h *Handler) UpdateRoute(c *gin.Context) {
 		return
 	}
 	rt, err := h.repo.UpdateRoute(c.Request.Context(), id, store.UpdateRouteInput{
+		ProtocolMode:  req.ProtocolMode,
 		Priority:      req.Priority,
 		Weight:        req.Weight,
 		UpstreamModel: req.UpstreamModel,
@@ -520,7 +524,6 @@ func (h *Handler) toChannelDTO(ch domain.Channel, snap relay.ChannelCircuitSnaps
 		ID:                  ch.ID,
 		Name:                ch.Name,
 		BaseURL:             ch.BaseURL,
-		ProtocolMode:        ch.ProtocolMode,
 		APIKeyMask:          ch.APIKeyMask,
 		Enabled:             ch.Enabled,
 		CircuitState:        state,
@@ -579,6 +582,7 @@ func toRouteDTO(rt domain.Route) RouteDTO {
 		ID:            rt.ID,
 		ModelID:       rt.ModelID,
 		ChannelID:     rt.ChannelID,
+		ProtocolMode:  rt.ProtocolMode,
 		Priority:      rt.Priority,
 		Weight:        rt.Weight,
 		UpstreamModel: rt.UpstreamModel,

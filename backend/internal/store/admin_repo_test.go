@@ -147,11 +147,10 @@ func TestAdminRepositoryPostgresCRUDAndAggregates(t *testing.T) {
 		t.Fatalf("CreateModel failed: %v", err)
 	}
 	ch, err := repo.CreateChannel(ctx, CreateChannelInput{
-		Name:         "ch-" + suffix,
-		BaseURL:      "https://api.example.com/v1/",
-		ProtocolMode: domain.ProtocolDual,
-		PlainAPIKey:  "sk-original-1234567890",
-		Enabled:      true,
+		Name:        "ch-" + suffix,
+		BaseURL:     "https://api.example.com/v1/",
+		PlainAPIKey: "sk-original-1234567890",
+		Enabled:     true,
 	})
 	if err != nil {
 		t.Fatalf("CreateChannel failed: %v", err)
@@ -174,6 +173,7 @@ func TestAdminRepositoryPostgresCRUDAndAggregates(t *testing.T) {
 	rt, err := repo.CreateRoute(ctx, CreateRouteInput{
 		ModelID:       model.ID,
 		ChannelID:     ch.ID,
+		ProtocolMode:  domain.ProtocolDual,
 		Priority:      0,
 		Weight:        100,
 		UpstreamModel: "gpt-4o-upstream",

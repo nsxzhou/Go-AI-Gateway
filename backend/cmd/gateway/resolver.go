@@ -40,7 +40,7 @@ func (r *snapshotRouteResolver) PlanTargets(_ context.Context, model domain.Mode
 			continue
 		}
 		ch, ok := snap.ChannelsByID[rt.ChannelID]
-		if !ok || !ch.Enabled || !ch.CanServeEndpoint(endpoint) {
+		if !ok || !ch.Enabled || !rt.CanServeEndpoint(endpoint) {
 			continue
 		}
 		targets = append(targets, relay.UpstreamTarget{
@@ -48,7 +48,7 @@ func (r *snapshotRouteResolver) PlanTargets(_ context.Context, model domain.Mode
 			ChannelID:     ch.ID,
 			ChannelName:   ch.Name,
 			BaseURL:       ch.BaseURL,
-			ProtocolMode:  ch.ProtocolMode,
+			ProtocolMode:  rt.ProtocolMode,
 			UpstreamModel: rt.EffectiveUpstreamModel(model.Name),
 			APIKey:        ch.APIKey(),
 		})

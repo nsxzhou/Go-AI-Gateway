@@ -126,30 +126,30 @@ type ModelDTO struct {
 
 // ChannelDTO represents masked Channel configuration plus live in-memory circuit state.
 type ChannelDTO struct {
-	ID                  uuid.UUID           `json:"id"`
-	Name                string              `json:"name"`
-	BaseURL             string              `json:"base_url"`
-	ProtocolMode        domain.ProtocolMode `json:"protocol_mode"`
-	APIKeyMask          string              `json:"api_key_mask"`
-	Enabled             bool                `json:"enabled"`
-	CircuitState        relay.CircuitState  `json:"circuit_state"`
-	ConsecutiveFailures int                 `json:"consecutive_failures"`
-	OpenUntil           *time.Time          `json:"open_until"`
-	CreatedAt           time.Time           `json:"created_at"`
-	UpdatedAt           time.Time           `json:"updated_at"`
+	ID                  uuid.UUID          `json:"id"`
+	Name                string             `json:"name"`
+	BaseURL             string             `json:"base_url"`
+	APIKeyMask          string             `json:"api_key_mask"`
+	Enabled             bool               `json:"enabled"`
+	CircuitState        relay.CircuitState `json:"circuit_state"`
+	ConsecutiveFailures int                `json:"consecutive_failures"`
+	OpenUntil           *time.Time         `json:"open_until"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
 }
 
 // RouteDTO represents Route bindings exposed via /admin/v1/routes.
 type RouteDTO struct {
-	ID            uuid.UUID `json:"id"`
-	ModelID       uuid.UUID `json:"model_id"`
-	ChannelID     uuid.UUID `json:"channel_id"`
-	Priority      int32     `json:"priority"`
-	Weight        int32     `json:"weight"`
-	UpstreamModel string    `json:"upstream_model"`
-	Enabled       bool      `json:"enabled"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID            uuid.UUID           `json:"id"`
+	ModelID       uuid.UUID           `json:"model_id"`
+	ChannelID     uuid.UUID           `json:"channel_id"`
+	ProtocolMode  domain.ProtocolMode `json:"protocol_mode"`
+	Priority      int32               `json:"priority"`
+	Weight        int32               `json:"weight"`
+	UpstreamModel string              `json:"upstream_model"`
+	Enabled       bool                `json:"enabled"`
+	CreatedAt     time.Time           `json:"created_at"`
+	UpdatedAt     time.Time           `json:"updated_at"`
 }
 
 // LedgerRowDTO exposes a Ledger Entry enriched with joined display names.

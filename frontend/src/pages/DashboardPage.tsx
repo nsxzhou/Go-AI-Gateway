@@ -11,7 +11,7 @@ import {
 } from "../api/admin";
 import { ApiClientError } from "../api/client";
 import type { Channel, DashboardWindow } from "../api/types";
-import { CircuitStateBadge, ProtocolModeBadge } from "../components/ui/Badge";
+import { CircuitStateBadge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ActionNotice, EmptyState, ErrorBanner, SkeletonRows } from "../components/ui/Feedback";
 import { SegmentedControl, SwitchToggle } from "../components/ui/FormFields";
@@ -685,7 +685,6 @@ export function DashboardPage() {
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
                   <th className="py-2.5 px-5 font-semibold">渠道名称 / 接口地址</th>
                   <th className="py-2.5 px-4 font-semibold">接入密钥</th>
-                  <th className="py-2.5 px-4 font-semibold">协议</th>
                   <th className="py-2.5 px-4 font-semibold">健康状态</th>
                   <th className="py-2.5 px-5 font-semibold text-right">控制</th>
                 </tr>
@@ -704,9 +703,6 @@ export function DashboardPage() {
                     </td>
                     <td className="py-3 px-4 font-mono text-xs text-[var(--text-secondary)] whitespace-nowrap">
                       {ch.api_key_mask}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <ProtocolModeBadge mode={ch.protocol_mode} />
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="flex items-center gap-2">

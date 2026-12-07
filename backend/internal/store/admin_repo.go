@@ -110,27 +110,26 @@ type UpdateVirtualKeyInput struct {
 
 // CreateChannelInput holds fields (including plaintext upstream API key to encrypt) for creating a Channel.
 type CreateChannelInput struct {
-	Name         string
-	BaseURL      string
-	ProtocolMode domain.ProtocolMode
-	PlainAPIKey  string
-	Enabled      bool
+	Name        string
+	BaseURL     string
+	PlainAPIKey string
+	Enabled     bool
 }
 
 // UpdateChannelInput holds partial PATCH fields for updating a Channel.
 // Omitting or sending blank PlainAPIKey preserves the existing encrypted key.
 type UpdateChannelInput struct {
-	Name         *string
-	BaseURL      *string
-	ProtocolMode *domain.ProtocolMode
-	PlainAPIKey  *string
-	Enabled      *bool
+	Name        *string
+	BaseURL     *string
+	PlainAPIKey *string
+	Enabled     *bool
 }
 
 // CreateRouteInput holds fields for creating a Route.
 type CreateRouteInput struct {
 	ModelID       uuid.UUID
 	ChannelID     uuid.UUID
+	ProtocolMode  domain.ProtocolMode
 	Priority      int32
 	Weight        int32
 	UpstreamModel string
@@ -139,6 +138,7 @@ type CreateRouteInput struct {
 
 // UpdateRouteInput holds partial PATCH fields for updating a Route.
 type UpdateRouteInput struct {
+	ProtocolMode  *domain.ProtocolMode
 	Priority      *int32
 	Weight        *int32
 	UpstreamModel *string
@@ -627,7 +627,7 @@ func (r *AdminRepository) UpdateModel(ctx context.Context, id uuid.UUID, name *s
 // ListChannels returns all Channels (only redacted masks, never decrypted keys).
 func (r *AdminRepository) ListChannels(ctx context.Context) ([]domain.Channel, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, name, base_url, protocol_mode, encrypted_api_key,
+		SELECT id, name, base_url, encrypted_api_key,
 		       api_key_nonce, api_key_mask, enabled, created_at, updated_at
 		FROM channels
 		ORDER BY created_at DESC, id ASC`)
@@ -650,7 +650,7 @@ func (r *AdminRepository) ListChannels(ctx context.Context) ([]domain.Channel, e
 // GetChannel fetches a single Channel by ID.
 func (r *AdminRepository) GetChannel(ctx context.Context, id uuid.UUID) (domain.Channel, error) {
 	ch, err := scanChannel(r.pool.QueryRow(ctx, `
-		SELECT id, name, base_url, protocol_mode, encrypted_api_key,
+		SELECT id, name, base_url, encrypted_api_key,
 		       api_key_nonce, api_key_mask, enabled, created_at, updated_at
 		FROM channels
 		WHERE id = $1`, id))
@@ -673,7 +673,6 @@ func (r *AdminRepository) CreateChannel(ctx context.Context, in CreateChannelInp
 	candidate := domain.Channel{
 		Name:            strings.TrimSpace(in.Name),
 		BaseURL:         baseURL,
-		ProtocolMode:    in.ProtocolMode,
 		EncryptedAPIKey: enc,
 		APIKeyNonce:     nonce,
 		APIKeyMask:      mask,
@@ -684,11 +683,11 @@ func (r *AdminRepository) CreateChannel(ctx context.Context, in CreateChannelInp
 	}
 
 	ch, err := scanChannel(r.pool.QueryRow(ctx, `
-		INSERT INTO channels (name, base_url, protocol_mode, encrypted_api_key, api_key_nonce, api_key_mask, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, name, base_url, protocol_mode, encrypted_api_key,
+		INSERT INTO channels (name, base_url, encrypted_api_key, api_key_nonce, api_key_mask, enabled)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, name, base_url, encrypted_api_key,
 		          api_key_nonce, api_key_mask, enabled, created_at, updated_at`,
-		candidate.Name, candidate.BaseURL, string(candidate.ProtocolMode),
+		candidate.Name, candidate.BaseURL,
 		candidate.EncryptedAPIKey, candidate.APIKeyNonce, candidate.APIKeyMask, candidate.Enabled,
 	))
 	if err != nil {
@@ -707,7 +706,7 @@ func (r *AdminRepository) UpdateChannel(ctx context.Context, id uuid.UUID, in Up
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	cur, err := scanChannel(tx.QueryRow(ctx, `
-		SELECT id, name, base_url, protocol_mode, encrypted_api_key,
+		SELECT id, name, base_url, encrypted_api_key,
 		       api_key_nonce, api_key_mask, enabled, created_at, updated_at
 		FROM channels
 		WHERE id = $1
@@ -729,12 +728,6 @@ func (r *AdminRepository) UpdateChannel(ctx context.Context, id uuid.UUID, in Up
 			resetCircuit = true
 		}
 		cur.BaseURL = normalized
-	}
-	if in.ProtocolMode != nil {
-		if *in.ProtocolMode != cur.ProtocolMode {
-			resetCircuit = true
-		}
-		cur.ProtocolMode = *in.ProtocolMode
 	}
 	if in.PlainAPIKey != nil && strings.TrimSpace(*in.PlainAPIKey) != "" {
 		enc, nonce, mask, err := r.cipher.Encrypt(strings.TrimSpace(*in.PlainAPIKey))
@@ -761,16 +754,15 @@ func (r *AdminRepository) UpdateChannel(ctx context.Context, id uuid.UUID, in Up
 		UPDATE channels
 		SET name = $2,
 		    base_url = $3,
-		    protocol_mode = $4,
-		    encrypted_api_key = $5,
-		    api_key_nonce = $6,
-		    api_key_mask = $7,
-		    enabled = $8,
+		    encrypted_api_key = $4,
+		    api_key_nonce = $5,
+		    api_key_mask = $6,
+		    enabled = $7,
 		    updated_at = now()
 		WHERE id = $1
-		RETURNING id, name, base_url, protocol_mode, encrypted_api_key,
+		RETURNING id, name, base_url, encrypted_api_key,
 		          api_key_nonce, api_key_mask, enabled, created_at, updated_at`,
-		id, cur.Name, cur.BaseURL, string(cur.ProtocolMode),
+		id, cur.Name, cur.BaseURL,
 		cur.EncryptedAPIKey, cur.APIKeyNonce, cur.APIKeyMask, cur.Enabled,
 	))
 	if err != nil {
@@ -785,7 +777,7 @@ func (r *AdminRepository) UpdateChannel(ctx context.Context, id uuid.UUID, in Up
 // ListRoutes returns Routes optionally filtered by modelID, ordered by priority ascending.
 func (r *AdminRepository) ListRoutes(ctx context.Context, modelID *uuid.UUID) ([]domain.Route, error) {
 	query := `
-		SELECT id, model_id, channel_id, priority, weight, upstream_model, enabled, created_at, updated_at
+		SELECT id, model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled, created_at, updated_at
 		FROM routes`
 	var args []any
 	if modelID != nil {
@@ -811,11 +803,12 @@ func (r *AdminRepository) ListRoutes(ctx context.Context, modelID *uuid.UUID) ([
 	return out, rows.Err()
 }
 
-// CreateRoute binds a Model to a Channel with priority and weight.
+// CreateRoute binds a Model to a Channel with protocol mode, priority, and weight.
 func (r *AdminRepository) CreateRoute(ctx context.Context, in CreateRouteInput) (domain.Route, error) {
 	candidate := domain.Route{
 		ModelID:       in.ModelID,
 		ChannelID:     in.ChannelID,
+		ProtocolMode:  in.ProtocolMode,
 		Priority:      in.Priority,
 		Weight:        in.Weight,
 		UpstreamModel: strings.TrimSpace(in.UpstreamModel),
@@ -826,10 +819,10 @@ func (r *AdminRepository) CreateRoute(ctx context.Context, in CreateRouteInput) 
 	}
 
 	rt, err := scanRoute(r.pool.QueryRow(ctx, `
-		INSERT INTO routes (model_id, channel_id, priority, weight, upstream_model, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id, model_id, channel_id, priority, weight, upstream_model, enabled, created_at, updated_at`,
-		candidate.ModelID, candidate.ChannelID, candidate.Priority, candidate.Weight, candidate.UpstreamModel, candidate.Enabled,
+		INSERT INTO routes (model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING id, model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled, created_at, updated_at`,
+		candidate.ModelID, candidate.ChannelID, string(candidate.ProtocolMode), candidate.Priority, candidate.Weight, candidate.UpstreamModel, candidate.Enabled,
 	))
 	if err != nil {
 		return domain.Route{}, mapPGError(err)
@@ -837,7 +830,7 @@ func (r *AdminRepository) CreateRoute(ctx context.Context, in CreateRouteInput) 
 	return rt, nil
 }
 
-// UpdateRoute updates priority, weight, upstream_model, or enabled state of a Route.
+// UpdateRoute updates protocol_mode, priority, weight, upstream_model, or enabled state of a Route.
 func (r *AdminRepository) UpdateRoute(ctx context.Context, id uuid.UUID, in UpdateRouteInput) (domain.Route, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -846,7 +839,7 @@ func (r *AdminRepository) UpdateRoute(ctx context.Context, id uuid.UUID, in Upda
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	cur, err := scanRoute(tx.QueryRow(ctx, `
-		SELECT id, model_id, channel_id, priority, weight, upstream_model, enabled, created_at, updated_at
+		SELECT id, model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled, created_at, updated_at
 		FROM routes
 		WHERE id = $1
 		FOR UPDATE`, id))
@@ -854,6 +847,9 @@ func (r *AdminRepository) UpdateRoute(ctx context.Context, id uuid.UUID, in Upda
 		return domain.Route{}, mapPGError(err)
 	}
 
+	if in.ProtocolMode != nil {
+		cur.ProtocolMode = *in.ProtocolMode
+	}
 	if in.Priority != nil {
 		cur.Priority = *in.Priority
 	}
@@ -872,10 +868,10 @@ func (r *AdminRepository) UpdateRoute(ctx context.Context, id uuid.UUID, in Upda
 
 	updated, err := scanRoute(tx.QueryRow(ctx, `
 		UPDATE routes
-		SET priority = $2, weight = $3, upstream_model = $4, enabled = $5, updated_at = now()
+		SET protocol_mode = $2, priority = $3, weight = $4, upstream_model = $5, enabled = $6, updated_at = now()
 		WHERE id = $1
-		RETURNING id, model_id, channel_id, priority, weight, upstream_model, enabled, created_at, updated_at`,
-		id, cur.Priority, cur.Weight, cur.UpstreamModel, cur.Enabled,
+		RETURNING id, model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled, created_at, updated_at`,
+		id, string(cur.ProtocolMode), cur.Priority, cur.Weight, cur.UpstreamModel, cur.Enabled,
 	))
 	if err != nil {
 		return domain.Route{}, mapPGError(err)
@@ -1164,25 +1160,25 @@ func scanVirtualKey(row rowScanner) (domain.VirtualKey, error) {
 
 func scanChannel(row rowScanner) (domain.Channel, error) {
 	var c domain.Channel
-	var mode string
 	if err := row.Scan(
-		&c.ID, &c.Name, &c.BaseURL, &mode, &c.EncryptedAPIKey,
+		&c.ID, &c.Name, &c.BaseURL, &c.EncryptedAPIKey,
 		&c.APIKeyNonce, &c.APIKeyMask, &c.Enabled, &c.CreatedAt, &c.UpdatedAt,
 	); err != nil {
 		return domain.Channel{}, err
 	}
-	c.ProtocolMode = domain.ProtocolMode(mode)
 	return c, nil
 }
 
 func scanRoute(row rowScanner) (domain.Route, error) {
 	var rt domain.Route
+	var mode string
 	if err := row.Scan(
-		&rt.ID, &rt.ModelID, &rt.ChannelID, &rt.Priority, &rt.Weight,
+		&rt.ID, &rt.ModelID, &rt.ChannelID, &mode, &rt.Priority, &rt.Weight,
 		&rt.UpstreamModel, &rt.Enabled, &rt.CreatedAt, &rt.UpdatedAt,
 	); err != nil {
 		return domain.Route{}, err
 	}
+	rt.ProtocolMode = domain.ProtocolMode(mode)
 	return rt, nil
 }
 

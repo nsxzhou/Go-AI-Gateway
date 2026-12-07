@@ -94,7 +94,6 @@ export interface Channel {
   id: string;
   name: string;
   base_url: string;
-  protocol_mode: ProtocolMode;
   api_key_mask: string;
   enabled: boolean;
   circuit_state: CircuitState;
@@ -108,6 +107,7 @@ export interface Route {
   id: string;
   model_id: string;
   channel_id: string;
+  protocol_mode: ProtocolMode;
   priority: number;
   weight: number;
   upstream_model: string;
@@ -223,7 +223,6 @@ export interface UpdateModelInput {
 export interface CreateChannelInput {
   name: string;
   base_url: string;
-  protocol_mode: ProtocolMode;
   api_key: string;
   enabled?: boolean;
 }
@@ -231,7 +230,6 @@ export interface CreateChannelInput {
 export interface UpdateChannelInput {
   name?: string;
   base_url?: string;
-  protocol_mode?: ProtocolMode;
   api_key?: string;
   enabled?: boolean;
 }
@@ -239,6 +237,7 @@ export interface UpdateChannelInput {
 export interface CreateRouteInput {
   model_id: string;
   channel_id: string;
+  protocol_mode?: ProtocolMode;
   priority?: number;
   weight?: number;
   upstream_model?: string;
@@ -246,6 +245,7 @@ export interface CreateRouteInput {
 }
 
 export interface UpdateRouteInput {
+  protocol_mode?: ProtocolMode;
   priority?: number;
   weight?: number;
   upstream_model?: string;

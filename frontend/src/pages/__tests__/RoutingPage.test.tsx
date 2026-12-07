@@ -23,7 +23,6 @@ describe("RoutingPage", () => {
         id: "c1",
         name: "openai-dual",
         base_url: "https://api.openai.com/v1",
-        protocol_mode: "dual",
         api_key_mask: "sk-...1111",
         enabled: true,
         circuit_state: "closed",
@@ -36,7 +35,6 @@ describe("RoutingPage", () => {
         id: "c2",
         name: "legacy-chat",
         base_url: "https://legacy.example.com/v1",
-        protocol_mode: "chat_completions_only",
         api_key_mask: "sk-...2222",
         enabled: true,
         circuit_state: "half_open",
@@ -49,7 +47,6 @@ describe("RoutingPage", () => {
         id: "c3",
         name: "backup-relay",
         base_url: "https://backup.example.com/v1",
-        protocol_mode: "dual",
         api_key_mask: "sk-...3333",
         enabled: true,
         circuit_state: "closed",
@@ -64,6 +61,7 @@ describe("RoutingPage", () => {
         id: "r1",
         model_id: "m1",
         channel_id: "c1",
+        protocol_mode: "dual",
         priority: 0,
         weight: 75,
         upstream_model: "",
@@ -75,6 +73,7 @@ describe("RoutingPage", () => {
         id: "r2",
         model_id: "m1",
         channel_id: "c2",
+        protocol_mode: "chat_completions_only",
         priority: 0,
         weight: 25,
         upstream_model: "gpt-4o-mini-2024",
@@ -94,6 +93,7 @@ describe("RoutingPage", () => {
       id: "r3",
       model_id: "m1",
       channel_id: "c3",
+      protocol_mode: "chat_completions_only",
       priority: 0,
       weight: 100,
       upstream_model: "",
@@ -119,12 +119,14 @@ describe("RoutingPage", () => {
     expect(screen.getByText("半开探测")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "绑定渠道" }));
-    await user.click(await screen.findByRole("button", { name: /确认绑定 \(1\)/ }));
+    await user.selectOptions(await screen.findByLabelText(/支持协议/), "chat_completions_only");
+    await user.click(screen.getByRole("button", { name: /确认绑定 \(1\)/ }));
 
     await waitFor(() =>
       expect(createRouteSpy).toHaveBeenCalledWith({
         model_id: "m1",
         channel_id: "c3",
+        protocol_mode: "chat_completions_only",
         priority: 0,
         weight: 100,
         upstream_model: "",
@@ -165,6 +167,7 @@ describe("RoutingPage", () => {
       id: "r3",
       model_id: "m1",
       channel_id: "c3",
+      protocol_mode: "dual",
       priority: 0,
       weight: 100,
       upstream_model: "",
@@ -193,6 +196,7 @@ describe("RoutingPage", () => {
       expect(createRouteSpy).toHaveBeenCalledWith({
         model_id: "m1",
         channel_id: "c3",
+        protocol_mode: "dual",
         priority: 0,
         weight: 100,
         upstream_model: "",
