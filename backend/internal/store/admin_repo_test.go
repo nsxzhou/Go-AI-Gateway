@@ -160,6 +160,11 @@ func TestAdminRepositoryPostgresCRUDAndAggregates(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM channels WHERE id = $1`, ch.ID)
 	})
 
+	decCh, err := repo.GetDecryptedChannel(ctx, ch.ID)
+	if err != nil || decCh.APIKey() != "sk-original-1234567890" {
+		t.Fatalf("GetDecryptedChannel failed: err=%v", err)
+	}
+
 	blank := "   "
 	newName := "ch-renamed-" + suffix
 	chUnchangedKey, resetNeeded, err := repo.UpdateChannel(ctx, ch.ID, UpdateChannelInput{
@@ -181,6 +186,36 @@ func TestAdminRepositoryPostgresCRUDAndAggregates(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("CreateRoute failed: %v", err)
+	}
+
+	// Transactional import: reuse existing model (skip existing route) + create a new aliased model/route.
+	importedModelName := "alias-chat-" + suffix
+	importRes, err := repo.ImportChannelModels(ctx, ch.ID, []ImportChannelModelItem{
+		{
+			ModelName:     model.Name,
+			UpstreamModel: model.Name,
+			ProtocolMode:  domain.ProtocolDual,
+			Priority:      0,
+			Weight:        100,
+			Enabled:       true,
+		},
+		{
+			ModelName:     importedModelName,
+			UpstreamModel: "deepseek-chat",
+			ProtocolMode:  domain.ProtocolChatCompletionsOnly,
+			Priority:      1,
+			Weight:        50,
+			Enabled:       true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ImportChannelModels failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM models WHERE name = $1`, importedModelName)
+	})
+	if importRes.CreatedModels != 1 || importRes.ReusedModels != 1 || importRes.CreatedRoutes != 1 || importRes.SkippedRoutes != 1 {
+		t.Fatalf("unexpected ImportChannelModels summary: %+v", importRes)
 	}
 
 	// 5. Ledger + Dashboard summary query verification.

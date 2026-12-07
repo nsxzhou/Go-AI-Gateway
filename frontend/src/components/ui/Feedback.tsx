@@ -83,25 +83,30 @@ export function ErrorBanner({
 export function ActionNotice({
   tone,
   text,
+  action,
 }: {
   tone: "ok" | "err";
   text: string;
+  action?: ReactNode;
 }) {
   return (
     <div
       role={tone === "err" ? "alert" : "status"}
-      className={`gw-notice-in flex items-center gap-2 px-4 py-2.5 rounded-[var(--radius-md)] border text-xs font-medium shadow-[var(--shadow-control)] ${
+      className={`gw-notice-in flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-[var(--radius-md)] border text-xs font-medium shadow-[var(--shadow-control)] ${
         tone === "ok"
           ? "bg-[var(--status-ok-bg)] border-[var(--status-ok-border)] text-[var(--status-ok)]"
           : "bg-[var(--status-err-bg)] border-[var(--status-err-border)] text-[var(--status-err)]"
       }`}
     >
-      {tone === "ok" ? (
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-      ) : (
-        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-      )}
-      <span>{text}</span>
+      <div className="flex items-center gap-2 min-w-0">
+        {tone === "ok" ? (
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+        ) : (
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        )}
+        <span>{text}</span>
+      </div>
+      {action ? <div className="shrink-0">{action}</div> : null}
     </div>
   );
 }

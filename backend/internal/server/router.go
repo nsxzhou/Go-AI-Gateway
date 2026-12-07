@@ -124,6 +124,8 @@ func NewEngine(deps RouterDeps) (*gin.Engine, error) {
 				authed.POST("/channels", deps.AdminHandler.CreateChannel)
 				authed.PATCH("/channels/:id", deps.AdminHandler.UpdateChannel)
 				authed.POST("/channels/:id/circuit/reset", deps.AdminHandler.ResetChannelCircuit)
+				authed.GET("/channels/:id/upstream-models", deps.AdminHandler.FetchChannelUpstreamModels)
+				authed.POST("/channels/:id/models/import", deps.AdminHandler.ImportChannelModels)
 
 				authed.GET("/routes", deps.AdminHandler.ListRoutes)
 				authed.POST("/routes", deps.AdminHandler.CreateRoute)

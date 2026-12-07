@@ -11,6 +11,8 @@ import type {
   CreateVirtualKeyInput,
   DashboardSummary,
   DashboardWindow,
+  ImportChannelModelsInput,
+  ImportChannelModelsResult,
   LedgerQueryFilter,
   LedgerRow,
   LoginResponse,
@@ -24,6 +26,7 @@ import type {
   UpdateRouteInput,
   UpdateTenantInput,
   UpdateVirtualKeyInput,
+  UpstreamModelsResult,
   VirtualKey,
 } from "./types";
 
@@ -174,6 +177,31 @@ export async function resetChannelCircuit(id: string): Promise<Channel> {
   const res = await apiRequest<ApiEnvelope<Channel>>(`/admin/v1/channels/${id}/circuit/reset`, {
     method: "POST",
   });
+  return res.data;
+}
+
+export async function fetchChannelUpstreamModels(
+  id: string,
+  signal?: AbortSignal,
+): Promise<UpstreamModelsResult> {
+  const res = await apiRequest<ApiEnvelope<UpstreamModelsResult>>(
+    `/admin/v1/channels/${id}/upstream-models`,
+    { signal },
+  );
+  return res.data;
+}
+
+export async function importChannelModels(
+  id: string,
+  input: ImportChannelModelsInput,
+): Promise<ImportChannelModelsResult> {
+  const res = await apiRequest<ApiEnvelope<ImportChannelModelsResult>>(
+    `/admin/v1/channels/${id}/models/import`,
+    {
+      method: "POST",
+      body: input,
+    },
+  );
   return res.data;
 }
 

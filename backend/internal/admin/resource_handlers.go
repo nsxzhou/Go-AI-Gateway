@@ -1,7 +1,15 @@
 package admin
 
 import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +20,11 @@ import (
 	"github.com/nsxzhou/go-ai-gateway/internal/domain"
 	"github.com/nsxzhou/go-ai-gateway/internal/relay"
 	"github.com/nsxzhou/go-ai-gateway/internal/store"
+)
+
+const (
+	upstreamProbeTimeout   = 10 * time.Second
+	maxUpstreamModelsBytes = 4 << 20 // 4 MiB
 )
 
 type createTenantRequest struct {
@@ -371,6 +384,154 @@ func (h *Handler) ResetChannelCircuit(c *gin.Context) {
 	writeData(c, http.StatusOK, h.toChannelDTO(ch, h.channelCircuit(ch.ID)))
 }
 
+// FetchChannelUpstreamModels handles GET /admin/v1/channels/:id/upstream-models.
+func (h *Handler) FetchChannelUpstreamModels(c *gin.Context) {
+	id, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	ch, err := h.repo.GetDecryptedChannel(c.Request.Context(), id)
+	if err != nil {
+		writeStoreError(c, err)
+		return
+	}
+
+	probeCtx, cancel := context.WithTimeout(c.Request.Context(), upstreamProbeTimeout)
+	defer cancel()
+
+	targetURL := domain.BuildUpstreamEndpointURL(ch.BaseURL, domain.EndpointModels)
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "invalid_channel", "无法构造上游模型列表请求地址")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+ch.APIKey())
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := h.upstreamClient.Do(req)
+	if err != nil {
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			writeError(c, http.StatusGatewayTimeout, "upstream_timeout", "拉取上游模型列表超时，请检查上游响应速度或网络连通性")
+			return
+		}
+		writeError(c, http.StatusBadGateway, "upstream_unreachable", "无法连接上游服务，请检查接口地址与网络配置")
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamModelsBytes+1))
+	if readErr != nil {
+		writeError(c, http.StatusBadGateway, "upstream_error", "读取上游模型列表响应失败")
+		return
+	}
+	if len(rawBody) > maxUpstreamModelsBytes {
+		writeError(c, http.StatusBadGateway, "upstream_response_too_large", "上游模型列表响应体超过 4 MiB 上限")
+		return
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := extractUpstreamErrorMessage(rawBody)
+		suffix := ""
+		if detail != "" {
+			suffix = "：" + detail
+		}
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			writeError(c, http.StatusBadGateway, "upstream_auth_failed", fmt.Sprintf("上游鉴权失败 (HTTP %d)，请检查接入密钥%s", resp.StatusCode, suffix))
+		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+			writeError(c, http.StatusBadGateway, "upstream_models_unsupported", fmt.Sprintf("上游接口返回 HTTP %d，可能不支持标准 OpenAI /models 列表接口%s", resp.StatusCode, suffix))
+		default:
+			writeError(c, http.StatusBadGateway, "upstream_error", fmt.Sprintf("上游服务返回 HTTP %d%s", resp.StatusCode, suffix))
+		}
+		return
+	}
+
+	models, parseErr := parseUpstreamModelsPayload(rawBody)
+	if parseErr != nil {
+		writeError(c, http.StatusBadGateway, "invalid_upstream_response", "上游返回了无法识别的 /models 响应格式")
+		return
+	}
+
+	writeData(c, http.StatusOK, UpstreamModelsResultDTO{
+		ChannelID: id,
+		Models:    models,
+	})
+}
+
+type importChannelModelItemRequest struct {
+	ModelName     string              `json:"model_name"`
+	UpstreamModel string              `json:"upstream_model"`
+	ProtocolMode  domain.ProtocolMode `json:"protocol_mode"`
+	Priority      *int32              `json:"priority"`
+	Weight        *int32              `json:"weight"`
+	Enabled       *bool               `json:"enabled"`
+}
+
+type importChannelModelsRequest struct {
+	Items []importChannelModelItemRequest `json:"items"`
+}
+
+// ImportChannelModels handles POST /admin/v1/channels/:id/models/import.
+func (h *Handler) ImportChannelModels(c *gin.Context) {
+	id, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	var req importChannelModelsRequest
+	if err := decodeJSONStrict(c.Request, &req); err != nil {
+		writeError(c, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	items := make([]store.ImportChannelModelItem, 0, len(req.Items))
+	for _, raw := range req.Items {
+		mode := raw.ProtocolMode
+		if mode == "" {
+			mode = domain.ProtocolDual
+		}
+		priority := int32(0)
+		if raw.Priority != nil {
+			priority = *raw.Priority
+		}
+		weight := int32(100)
+		if raw.Weight != nil {
+			weight = *raw.Weight
+		}
+		enabled := true
+		if raw.Enabled != nil {
+			enabled = *raw.Enabled
+		}
+		items = append(items, store.ImportChannelModelItem{
+			ModelName:     raw.ModelName,
+			UpstreamModel: raw.UpstreamModel,
+			ProtocolMode:  mode,
+			Priority:      priority,
+			Weight:        weight,
+			Enabled:       enabled,
+		})
+	}
+
+	res, err := h.repo.ImportChannelModels(c.Request.Context(), id, items)
+	if err != nil {
+		writeStoreError(c, err)
+		return
+	}
+
+	h.syncAfterWrite(c, "channel_models_imported", nil)
+	routeDTOs := make([]RouteDTO, 0, len(res.Routes))
+	for _, rt := range res.Routes {
+		routeDTOs = append(routeDTOs, toRouteDTO(rt))
+	}
+	writeData(c, http.StatusOK, ImportChannelModelsResultDTO{
+		ChannelID:     res.ChannelID,
+		CreatedModels: res.CreatedModels,
+		ReusedModels:  res.ReusedModels,
+		CreatedRoutes: res.CreatedRoutes,
+		SkippedRoutes: res.SkippedRoutes,
+		Routes:        routeDTOs,
+	})
+}
+
 type createRouteRequest struct {
 	ModelID       uuid.UUID           `json:"model_id"`
 	ChannelID     uuid.UUID           `json:"channel_id"`
@@ -590,4 +751,118 @@ func toRouteDTO(rt domain.Route) RouteDTO {
 		CreatedAt:     rt.CreatedAt,
 		UpdatedAt:     rt.UpdatedAt,
 	}
+}
+
+type rawUpstreamModelObject struct {
+	ID      string          `json:"id"`
+	OwnedBy string          `json:"owned_by"`
+	Created json.RawMessage `json:"created"`
+}
+
+func parseUpstreamModelsPayload(raw []byte) ([]UpstreamModelDTO, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, errors.New("empty upstream response")
+	}
+
+	var entries []rawUpstreamModelObject
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &entries); err != nil {
+			var strIDs []string
+			if strErr := json.Unmarshal([]byte(trimmed), &strIDs); strErr != nil {
+				return nil, err
+			}
+			for _, id := range strIDs {
+				entries = append(entries, rawUpstreamModelObject{ID: id})
+			}
+		}
+	} else {
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &envelope); err != nil {
+			return nil, err
+		}
+		if len(envelope.Data) == 0 || strings.TrimSpace(string(envelope.Data)) == "null" {
+			return nil, errors.New("missing data array")
+		}
+		if err := json.Unmarshal(envelope.Data, &entries); err != nil {
+			var strIDs []string
+			if strErr := json.Unmarshal(envelope.Data, &strIDs); strErr != nil {
+				return nil, err
+			}
+			for _, id := range strIDs {
+				entries = append(entries, rawUpstreamModelObject{ID: id})
+			}
+		}
+	}
+
+	byID := make(map[string]UpstreamModelDTO, len(entries))
+	for _, e := range entries {
+		id := strings.TrimSpace(e.ID)
+		if id == "" {
+			continue
+		}
+		ownedBy := strings.TrimSpace(e.OwnedBy)
+		created := parseFlexibleCreatedUnix(e.Created)
+		if existing, exists := byID[id]; exists {
+			if existing.OwnedBy == "" && ownedBy != "" {
+				existing.OwnedBy = ownedBy
+			}
+			if existing.Created == 0 && created > 0 {
+				existing.Created = created
+			}
+			byID[id] = existing
+			continue
+		}
+		byID[id] = UpstreamModelDTO{
+			ID:      id,
+			OwnedBy: ownedBy,
+			Created: created,
+		}
+	}
+
+	out := make([]UpstreamModelDTO, 0, len(byID))
+	for _, item := range byID {
+		out = append(out, item)
+	}
+	slices.SortFunc(out, func(a, b UpstreamModelDTO) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out, nil
+}
+
+func parseFlexibleCreatedUnix(raw json.RawMessage) int64 {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil && f >= 0 {
+		return int64(f)
+	}
+	return 0
+}
+
+func extractUpstreamErrorMessage(raw []byte) string {
+	var body struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ""
+	}
+	msg := body.Message
+	if body.Error != nil && strings.TrimSpace(body.Error.Message) != "" {
+		msg = body.Error.Message
+	}
+	msg = strings.TrimSpace(msg)
+	if len(msg) > 200 {
+		msg = msg[:200] + "..."
+	}
+	return msg
 }

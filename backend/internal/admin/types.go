@@ -30,6 +30,7 @@ type Repository interface {
 
 	ListChannels(ctx context.Context) ([]domain.Channel, error)
 	GetChannel(ctx context.Context, id uuid.UUID) (domain.Channel, error)
+	GetDecryptedChannel(ctx context.Context, id uuid.UUID) (store.ResolvedChannel, error)
 	CreateChannel(ctx context.Context, in store.CreateChannelInput) (domain.Channel, error)
 	UpdateChannel(ctx context.Context, id uuid.UUID, in store.UpdateChannelInput) (domain.Channel, bool, error)
 
@@ -37,6 +38,7 @@ type Repository interface {
 	CreateRoute(ctx context.Context, in store.CreateRouteInput) (domain.Route, error)
 	UpdateRoute(ctx context.Context, id uuid.UUID, in store.UpdateRouteInput) (domain.Route, error)
 	DeleteRoute(ctx context.Context, id uuid.UUID) error
+	ImportChannelModels(ctx context.Context, channelID uuid.UUID, items []store.ImportChannelModelItem) (store.ImportChannelModelsResult, error)
 
 	ListLedgerEntries(ctx context.Context, f store.LedgerFilter) ([]store.LedgerRow, int64, error)
 	GetDashboardSummary(ctx context.Context, window string) (store.DashboardAggregate, error)
@@ -150,6 +152,29 @@ type RouteDTO struct {
 	Enabled       bool                `json:"enabled"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
+}
+
+// UpstreamModelDTO represents one model entry discovered from an upstream /v1/models endpoint.
+type UpstreamModelDTO struct {
+	ID      string `json:"id"`
+	OwnedBy string `json:"owned_by"`
+	Created int64  `json:"created"`
+}
+
+// UpstreamModelsResultDTO wraps the normalized upstream models discovered for a Channel.
+type UpstreamModelsResultDTO struct {
+	ChannelID uuid.UUID          `json:"channel_id"`
+	Models    []UpstreamModelDTO `json:"models"`
+}
+
+// ImportChannelModelsResultDTO summarizes transactional Model+Route batch import for a Channel.
+type ImportChannelModelsResultDTO struct {
+	ChannelID     uuid.UUID  `json:"channel_id"`
+	CreatedModels int        `json:"created_models"`
+	ReusedModels  int        `json:"reused_models"`
+	CreatedRoutes int        `json:"created_routes"`
+	SkippedRoutes int        `json:"skipped_routes"`
+	Routes        []RouteDTO `json:"routes"`
 }
 
 // LedgerRowDTO exposes a Ledger Entry enriched with joined display names.

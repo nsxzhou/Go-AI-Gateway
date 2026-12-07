@@ -11,6 +11,7 @@ interface SlideOverProps {
   children: ReactNode;
   footer?: ReactNode;
   widthClass?: string;
+  customBodyLayout?: boolean;
 }
 
 export function SlideOver({
@@ -21,6 +22,7 @@ export function SlideOver({
   children,
   footer,
   widthClass = "max-w-lg",
+  customBodyLayout = false,
 }: SlideOverProps) {
   const { isMounted, dataState } = useAnimatedPresence(open, 170);
 
@@ -38,7 +40,7 @@ export function SlideOver({
           <Dialog.Content
             forceMount
             data-state={dataState}
-            className={`gw-drawer-right gw-panel-elevated fixed inset-y-0 right-0 z-50 w-full ${widthClass} text-[var(--text-primary)] border-l border-[var(--border-subtle)] flex flex-col focus:outline-none ${
+            className={`gw-drawer-right gw-panel-elevated fixed inset-y-0 right-0 z-50 w-full ${widthClass} transition-[max-width] duration-200 ease-[var(--ease-out)] text-[var(--text-primary)] border-l border-[var(--border-subtle)] flex flex-col focus:outline-none ${
               dataState === "closed" ? "pointer-events-none" : ""
             }`}
           >
@@ -62,7 +64,11 @@ export function SlideOver({
                 <X className="h-4 w-4" />
               </Dialog.Close>
             </div>
-            <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+            {customBodyLayout ? (
+              <div className="flex-1 min-h-0 flex flex-col">{children}</div>
+            ) : (
+              <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+            )}
             {footer ? (
               <div className="px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 flex items-center justify-end gap-2.5 shrink-0">
                 {footer}

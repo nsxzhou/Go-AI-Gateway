@@ -145,6 +145,26 @@ type UpdateRouteInput struct {
 	Enabled       *bool
 }
 
+// ImportChannelModelItem describes one logical Model and its Route binding to import onto a Channel.
+type ImportChannelModelItem struct {
+	ModelName     string
+	UpstreamModel string
+	ProtocolMode  domain.ProtocolMode
+	Priority      int32
+	Weight        int32
+	Enabled       bool
+}
+
+// ImportChannelModelsResult summarizes transactional Model reuse/creation and Route insertion for a Channel.
+type ImportChannelModelsResult struct {
+	ChannelID     uuid.UUID
+	CreatedModels int
+	ReusedModels  int
+	CreatedRoutes int
+	SkippedRoutes int
+	Routes        []domain.Route
+}
+
 // LedgerFilter specifies query parameters for paginated Ledger Entry lookup.
 type LedgerFilter struct {
 	TenantID     *uuid.UUID
@@ -660,6 +680,19 @@ func (r *AdminRepository) GetChannel(ctx context.Context, id uuid.UUID) (domain.
 	return ch, nil
 }
 
+// GetDecryptedChannel fetches a single Channel and decrypts its upstream api_key for control-plane probing.
+func (r *AdminRepository) GetDecryptedChannel(ctx context.Context, id uuid.UUID) (ResolvedChannel, error) {
+	ch, err := r.GetChannel(ctx, id)
+	if err != nil {
+		return ResolvedChannel{}, err
+	}
+	plainKey, err := r.cipher.Decrypt(ch.EncryptedAPIKey, ch.APIKeyNonce)
+	if err != nil {
+		return ResolvedChannel{}, fmt.Errorf("decrypt channel api key: %w", err)
+	}
+	return NewResolvedChannel(ch, plainKey), nil
+}
+
 // CreateChannel encrypts PlainAPIKey via AES-256-GCM and persists a new Channel.
 func (r *AdminRepository) CreateChannel(ctx context.Context, in CreateChannelInput) (domain.Channel, error) {
 	baseURL, err := validateChannelURL(in.BaseURL)
@@ -880,6 +913,119 @@ func (r *AdminRepository) UpdateRoute(ctx context.Context, id uuid.UUID, in Upda
 		return domain.Route{}, fmt.Errorf("commit update route tx: %w", err)
 	}
 	return updated, nil
+}
+
+// ImportChannelModels atomically ensures logical Models exist and inserts Route bindings onto channelID,
+// reusing existing Models by name and skipping already-bound (model_id, channel_id) Routes.
+func (r *AdminRepository) ImportChannelModels(ctx context.Context, channelID uuid.UUID, items []ImportChannelModelItem) (ImportChannelModelsResult, error) {
+	if channelID == uuid.Nil {
+		return ImportChannelModelsResult{}, fmt.Errorf("%w: invalid channel_id", ErrInvalidInput)
+	}
+	if len(items) == 0 || len(items) > 500 {
+		return ImportChannelModelsResult{}, fmt.Errorf("%w: items must contain 1..500 entries", ErrInvalidInput)
+	}
+
+	normalized := make([]ImportChannelModelItem, 0, len(items))
+	seenNames := make(map[string]struct{}, len(items))
+	for i, item := range items {
+		modelName := strings.TrimSpace(item.ModelName)
+		if modelName == "" {
+			return ImportChannelModelsResult{}, fmt.Errorf("%w: items[%d].model_name must not be empty", ErrInvalidInput, i)
+		}
+		if _, dup := seenNames[modelName]; dup {
+			return ImportChannelModelsResult{}, fmt.Errorf("%w: duplicate model_name %q in import batch", ErrInvalidInput, modelName)
+		}
+		seenNames[modelName] = struct{}{}
+
+		if !item.ProtocolMode.Valid() {
+			return ImportChannelModelsResult{}, fmt.Errorf("%w: items[%d].protocol_mode %q is invalid", ErrInvalidInput, i, item.ProtocolMode)
+		}
+		if item.Priority < 0 || item.Weight <= 0 {
+			return ImportChannelModelsResult{}, fmt.Errorf("%w: items[%d] priority must be >= 0 and weight must be > 0", ErrInvalidInput, i)
+		}
+
+		upstreamModel := strings.TrimSpace(item.UpstreamModel)
+		if upstreamModel == modelName {
+			upstreamModel = ""
+		}
+
+		normalized = append(normalized, ImportChannelModelItem{
+			ModelName:     modelName,
+			UpstreamModel: upstreamModel,
+			ProtocolMode:  item.ProtocolMode,
+			Priority:      item.Priority,
+			Weight:        item.Weight,
+			Enabled:       item.Enabled,
+		})
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return ImportChannelModelsResult{}, fmt.Errorf("begin import channel models tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var chExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM channels WHERE id = $1)`, channelID).Scan(&chExists); err != nil {
+		return ImportChannelModelsResult{}, mapPGError(err)
+	}
+	if !chExists {
+		return ImportChannelModelsResult{}, ErrNotFound
+	}
+
+	res := ImportChannelModelsResult{
+		ChannelID: channelID,
+		Routes:    make([]domain.Route, 0, len(normalized)),
+	}
+
+	for _, item := range normalized {
+		var model domain.Model
+		err := tx.QueryRow(ctx, `
+			INSERT INTO models (name, enabled)
+			VALUES ($1, $2)
+			ON CONFLICT (name) DO NOTHING
+			RETURNING id, name, enabled, created_at, updated_at`,
+			item.ModelName, item.Enabled,
+		).Scan(&model.ID, &model.Name, &model.Enabled, &model.CreatedAt, &model.UpdatedAt)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return ImportChannelModelsResult{}, mapPGError(err)
+			}
+			if selErr := tx.QueryRow(ctx, `
+				SELECT id, name, enabled, created_at, updated_at
+				FROM models
+				WHERE name = $1`,
+				item.ModelName,
+			).Scan(&model.ID, &model.Name, &model.Enabled, &model.CreatedAt, &model.UpdatedAt); selErr != nil {
+				return ImportChannelModelsResult{}, mapPGError(selErr)
+			}
+			res.ReusedModels++
+		} else {
+			res.CreatedModels++
+		}
+
+		rt, err := scanRoute(tx.QueryRow(ctx, `
+			INSERT INTO routes (model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (model_id, channel_id) DO NOTHING
+			RETURNING id, model_id, channel_id, protocol_mode, priority, weight, upstream_model, enabled, created_at, updated_at`,
+			model.ID, channelID, string(item.ProtocolMode), item.Priority, item.Weight, item.UpstreamModel, item.Enabled,
+		))
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				res.SkippedRoutes++
+				continue
+			}
+			return ImportChannelModelsResult{}, mapPGError(err)
+		}
+		res.CreatedRoutes++
+		res.Routes = append(res.Routes, rt)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ImportChannelModelsResult{}, fmt.Errorf("commit import channel models tx: %w", err)
+	}
+	return res, nil
 }
 
 // DeleteRoute permanently removes a Route rule (ledger_entries carries no foreign key to routes).

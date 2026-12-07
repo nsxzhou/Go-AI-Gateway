@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Cpu, Pencil, Plus, Server, Trash2, X } from "lucide-react";
+import { ArrowRightLeft, Cpu, Download, Pencil, Plus, Server, Trash2, X } from "lucide-react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   createModel,
@@ -13,7 +13,8 @@ import {
   updateRoute,
 } from "../api/admin";
 import { ApiClientError } from "../api/client";
-import type { Model, ProtocolMode, Route } from "../api/types";
+import type { Channel, Model, ProtocolMode, Route } from "../api/types";
+import { ChannelModelsImportDrawer } from "../components/ChannelModelsImportPanel";
 import { Badge, CircuitStateBadge, ProtocolModeBadge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ActionNotice, EmptyState, ErrorBanner, SkeletonRows } from "../components/ui/Feedback";
@@ -67,6 +68,9 @@ export function RoutingPage() {
   const [rFormError, setRFormError] = useState<string | null>(null);
   const [deletingRoute, setDeletingRoute] = useState<Route | null>(null);
   const [deleteRouteError, setDeleteRouteError] = useState<string | null>(null);
+  const [importDrawerChannel, setImportDrawerChannel] = useState<Channel | null>(null);
+  const [importDrawerOpen, setImportDrawerOpen] = useState(false);
+  const [importSession, setImportSession] = useState(0);
 
   const modelsQuery = useQuery({ queryKey: ["models"], queryFn: listModels });
   const channelsQuery = useQuery({ queryKey: ["channels"], queryFn: listChannels });
@@ -498,9 +502,21 @@ export function RoutingPage() {
               <EmptyState
                 icon={<ArrowRightLeft className="h-6 w-6" />}
                 title={`渠道 "${filterChannel.name}" 尚未关联模型`}
-                description="选择下方任意对外模型快速绑定此渠道，或清除筛选查看全部线路。"
+                description="可从上游自动拉取模型批量导入，或选择下方已有对外模型快速绑定。"
                 action={
                   <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<Download className="h-3.5 w-3.5" />}
+                      onClick={() => {
+                        setImportDrawerChannel(filterChannel);
+                        setImportSession((n) => n + 1);
+                        setImportDrawerOpen(true);
+                      }}
+                    >
+                      从上游导入模型
+                    </Button>
                     {models.slice(0, 6).map((m) => (
                       <Button
                         key={m.id}
@@ -511,7 +527,7 @@ export function RoutingPage() {
                         绑定到 {m.name}
                       </Button>
                     ))}
-                    <Button variant="primary" size="sm" onClick={clearChannelFilter}>
+                    <Button variant="secondary" size="sm" onClick={clearChannelFilter}>
                       查看全部模型
                     </Button>
                   </div>
@@ -894,6 +910,22 @@ export function RoutingPage() {
         error={deleteRouteError}
         onConfirm={() => {
           if (deletingRoute) deleteRouteMutation.mutate(deletingRoute.id);
+        }}
+      />
+
+      <ChannelModelsImportDrawer
+        channel={importDrawerChannel}
+        open={importDrawerOpen}
+        sessionKey={importSession}
+        onOpenChange={setImportDrawerOpen}
+        onImported={(res) => {
+          setActionMsg({
+            tone: "ok",
+            text: `已导入 ${res.created_routes} 条线路（新建 ${res.created_models} 个模型，复用 ${res.reused_models} 个已有模型${res.skipped_routes > 0 ? `，跳过 ${res.skipped_routes} 条已绑定线路` : ""}）`,
+          });
+          if (res.routes[0]?.model_id) {
+            setSelectedModelId(res.routes[0].model_id);
+          }
         }}
       />
     </div>

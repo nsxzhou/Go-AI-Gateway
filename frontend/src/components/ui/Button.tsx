@@ -45,7 +45,7 @@ export function Button({
     <button
       type={type}
       disabled={isDisabled}
-      className={`inline-flex items-center justify-center font-medium rounded-[var(--radius-sm)] transition-[background-color,box-shadow,transform,color,opacity,filter] duration-150 ease-[var(--ease-snap)] cursor-pointer enabled:active:scale-[0.98] enabled:active:translate-y-[0.5px] disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[var(--accent-brand-ring)] ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex items-center justify-center align-middle font-medium rounded-[var(--radius-sm)] transition-[background-color,box-shadow,transform,color,opacity,filter] duration-150 ease-[var(--ease-snap)] cursor-pointer enabled:active:scale-[0.98] enabled:active:translate-y-[0.5px] disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[var(--accent-brand-ring)] ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       {...rest}
     >
       {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : icon ? icon : null}

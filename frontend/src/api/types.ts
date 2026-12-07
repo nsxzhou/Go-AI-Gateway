@@ -116,6 +116,26 @@ export interface Route {
   updated_at: string;
 }
 
+export interface UpstreamModel {
+  id: string;
+  owned_by: string;
+  created: number;
+}
+
+export interface UpstreamModelsResult {
+  channel_id: string;
+  models: UpstreamModel[];
+}
+
+export interface ImportChannelModelsResult {
+  channel_id: string;
+  created_models: number;
+  reused_models: number;
+  created_routes: number;
+  skipped_routes: number;
+  routes: Route[];
+}
+
 export interface LedgerEntry {
   id: string;
   request_id: string;
@@ -250,6 +270,19 @@ export interface UpdateRouteInput {
   weight?: number;
   upstream_model?: string;
   enabled?: boolean;
+}
+
+export interface ImportChannelModelItemInput {
+  model_name: string;
+  upstream_model?: string;
+  protocol_mode: ProtocolMode;
+  priority?: number;
+  weight?: number;
+  enabled?: boolean;
+}
+
+export interface ImportChannelModelsInput {
+  items: ImportChannelModelItemInput[];
 }
 
 export interface LedgerQueryFilter {

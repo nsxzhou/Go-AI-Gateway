@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -19,10 +21,11 @@ const maxAdminBodyBytes = 1 << 20 // 1 MiB
 
 // Handler serves all /admin/v1/* control-plane HTTP endpoints.
 type Handler struct {
-	repo     Repository
-	sessions *auth.AdminSessionManager
-	syncer   ConfigSynchronizer
-	circuits CircuitController
+	repo           Repository
+	sessions       *auth.AdminSessionManager
+	syncer         ConfigSynchronizer
+	circuits       CircuitController
+	upstreamClient *http.Client
 }
 
 // NewHandler constructs a control-plane Handler.
@@ -39,11 +42,37 @@ func NewHandler(
 		return nil, errors.New("admin session manager must not be nil")
 	}
 	return &Handler{
-		repo:     repo,
-		sessions: sessions,
-		syncer:   syncer,
-		circuits: circuits,
+		repo:           repo,
+		sessions:       sessions,
+		syncer:         syncer,
+		circuits:       circuits,
+		upstreamClient: newDefaultUpstreamClient(),
 	}, nil
+}
+
+// SetUpstreamHTTPClient overrides the HTTP client used to probe upstream /v1/models (primarily for tests).
+func (h *Handler) SetUpstreamHTTPClient(client *http.Client) {
+	if h == nil || client == nil {
+		return
+	}
+	h.upstreamClient = client
+}
+
+func newDefaultUpstreamClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   5 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+			MaxIdleConns:          32,
+			MaxIdleConnsPerHost:   8,
+			IdleConnTimeout:       60 * time.Second,
+		},
+	}
 }
 
 func (h *Handler) syncAfterWrite(c *gin.Context, reason string, resetChannelID *uuid.UUID) {
