@@ -32,3 +32,6 @@ __pycache__/
 
 # 设计探索产物（oil-ui 生成的 HTML 方案与截图）
 .oil-ui/
+
+# 本地任务规划与 Spec（AGENTS.md 约定不入 docs/）
+specs/
