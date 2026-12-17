@@ -82,4 +82,33 @@ describe("PlaygroundPage", () => {
     await user.click(screen.getByRole("button", { name: /参数与报文/ }));
     expect(await screen.findByLabelText("System / Instructions")).toBeInTheDocument();
   });
+
+  it("hydrates model/endpoint from query params and removes saved keys from sessionStorage keyring", async () => {
+    upsertPlaygroundKey({
+      label: "staging-key",
+      keyPrefix: "gw-vk-2222",
+      secretKey: "gw-vk-2222-secret",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ object: "list", data: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/playground?model=claude-3-7-sonnet&endpoint=%2Fv1%2Fresponses"]}>
+        <PlaygroundPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByLabelText("对外模型")).toHaveValue("claude-3-7-sonnet");
+    expect(screen.getByText("POST /v1/responses")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "从会话钥匙串移除当前密钥" }));
+    expect(screen.queryByLabelText("选择访问密钥")).toBeNull();
+    expect(screen.getByLabelText("Virtual Key")).toHaveValue("");
+  });
 });

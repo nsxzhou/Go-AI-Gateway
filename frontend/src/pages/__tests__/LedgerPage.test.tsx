@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as adminApi from "../../api/admin";
 import { LedgerPage } from "../LedgerPage";
@@ -78,5 +78,39 @@ describe("LedgerPage", () => {
     await waitFor(() =>
       expect(screen.queryByText("未在当前页定位到请求")).not.toBeInTheDocument(),
     );
+  });
+
+  it("initializes filters from URL query params and navigates to Playground replay from detail drawer", async () => {
+    const user = userEvent.setup();
+    const listLedgerSpy = vi.spyOn(adminApi, "listLedger");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/ledger?status=5xx&model=gpt-4o-mini"]}>
+          <Routes>
+            <Route path="/ledger" element={<LedgerPage />} />
+            <Route path="/playground" element={<div>PLAYGROUND_REPLAY_TARGET</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(listLedgerSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "5xx",
+          model: "gpt-4o-mini",
+          page: 1,
+          page_size: 20,
+        }),
+      ),
+    );
+
+    await user.click(await screen.findByText("req-present-1"));
+    expect(await screen.findByText(/耗时分段/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /在 Playground 重放/ }));
+    expect(await screen.findByText("PLAYGROUND_REPLAY_TARGET")).toBeInTheDocument();
   });
 });

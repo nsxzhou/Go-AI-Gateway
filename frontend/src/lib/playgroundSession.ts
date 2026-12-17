@@ -1,5 +1,8 @@
+import type { PlaygroundChatTurn, PlaygroundEndpoint } from "../api/types";
+
 const PLAYGROUND_VK_SESSION_KEY = "gw.playground.virtual_key";
 const PLAYGROUND_KEYRING_SESSION_KEY = "gw.playground.keys.v1";
+const PLAYGROUND_STATE_SESSION_KEY = "gw.playground.state.v1";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "gw.console.sidebar_collapsed";
 
 export interface PlaygroundSessionKey {
@@ -7,6 +10,16 @@ export interface PlaygroundSessionKey {
   keyPrefix: string;
   secretKey: string;
   savedAt: number;
+}
+
+export interface PlaygroundSessionState {
+  endpoint?: PlaygroundEndpoint;
+  model?: string;
+  stream?: boolean;
+  maxTokens?: string;
+  temperature?: string;
+  instructions?: string;
+  history?: PlaygroundChatTurn[];
 }
 
 /**
@@ -110,6 +123,51 @@ export function removePlaygroundKey(secretKey: string): PlaygroundSessionKey[] {
     }
   }
   return next;
+}
+
+export function loadPlaygroundSessionState(): PlaygroundSessionState {
+  try {
+    const raw = window.sessionStorage.getItem(PLAYGROUND_STATE_SESSION_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const candidate = parsed as Record<string, unknown>;
+    const endpoint =
+      candidate.endpoint === "/v1/responses" || candidate.endpoint === "/v1/chat/completions"
+        ? candidate.endpoint
+        : undefined;
+    const history = Array.isArray(candidate.history)
+      ? candidate.history.filter(
+          (t): t is PlaygroundChatTurn =>
+            Boolean(t) &&
+            typeof t === "object" &&
+            typeof (t as PlaygroundChatTurn).id === "string" &&
+            ((t as PlaygroundChatTurn).role === "user" ||
+              (t as PlaygroundChatTurn).role === "assistant") &&
+            typeof (t as PlaygroundChatTurn).content === "string",
+        )
+      : undefined;
+    return {
+      endpoint,
+      model: typeof candidate.model === "string" ? candidate.model : undefined,
+      stream: typeof candidate.stream === "boolean" ? candidate.stream : undefined,
+      maxTokens: typeof candidate.maxTokens === "string" ? candidate.maxTokens : undefined,
+      temperature: typeof candidate.temperature === "string" ? candidate.temperature : undefined,
+      instructions:
+        typeof candidate.instructions === "string" ? candidate.instructions : undefined,
+      history,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function savePlaygroundSessionState(state: PlaygroundSessionState): void {
+  try {
+    window.sessionStorage.setItem(PLAYGROUND_STATE_SESSION_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage unavailability in restricted contexts.
+  }
 }
 
 export function loadSidebarCollapsed(): boolean {

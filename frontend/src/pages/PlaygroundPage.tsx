@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   buildPlaygroundPayload,
   fetchVirtualKeyModels,
@@ -43,7 +43,10 @@ import { formatMs, formatNumber } from "../lib/format";
 import {
   clearSessionPlaygroundKey,
   loadPlaygroundKeyring,
+  loadPlaygroundSessionState,
   loadSessionPlaygroundKey,
+  removePlaygroundKey,
+  savePlaygroundSessionState,
   saveSessionPlaygroundKey,
   type PlaygroundSessionKey,
 } from "../lib/playgroundSession";
@@ -57,25 +60,38 @@ type InspectorTab = "params" | "frames";
 
 export function PlaygroundPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const isDesktopXl = useMediaQuery("(min-width: 1280px)");
 
-  const [keyring] = useState<PlaygroundSessionKey[]>(() => loadPlaygroundKeyring());
+  const initialSessionState = useMemo(() => loadPlaygroundSessionState(), []);
+  const paramEndpoint = searchParams.get("endpoint");
+  const paramModel = searchParams.get("model");
+  const resolvedInitialEndpoint: PlaygroundEndpoint =
+    paramEndpoint === "/v1/responses" || paramEndpoint === "/v1/chat/completions"
+      ? paramEndpoint
+      : initialSessionState.endpoint ?? "/v1/chat/completions";
+  const resolvedInitialModel =
+    paramModel?.trim() || initialSessionState.model || "gpt-4o-mini";
+
+  const [keyring, setKeyring] = useState<PlaygroundSessionKey[]>(() => loadPlaygroundKeyring());
   const [virtualKey, setVirtualKey] = useState<string>(() => loadSessionPlaygroundKey());
   const [showKey, setShowKey] = useState(false);
   const [authorizedModels, setAuthorizedModels] = useState<OpenAIModelItem[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
 
-  const [endpoint, setEndpoint] = useState<PlaygroundEndpoint>("/v1/chat/completions");
-  const [model, setModel] = useState("gpt-4o-mini");
-  const [stream, setStream] = useState(true);
-  const [maxTokens, setMaxTokens] = useState("1024");
-  const [temperature, setTemperature] = useState("0.7");
-  const [instructions, setInstructions] = useState("");
+  const [endpoint, setEndpoint] = useState<PlaygroundEndpoint>(resolvedInitialEndpoint);
+  const [model, setModel] = useState(resolvedInitialModel);
+  const [stream, setStream] = useState(initialSessionState.stream ?? true);
+  const [maxTokens, setMaxTokens] = useState(initialSessionState.maxTokens ?? "1024");
+  const [temperature, setTemperature] = useState(initialSessionState.temperature ?? "0.7");
+  const [instructions, setInstructions] = useState(initialSessionState.instructions ?? "");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("params");
 
-  const [history, setHistory] = useState<PlaygroundChatTurn[]>([]);
+  const [history, setHistory] = useState<PlaygroundChatTurn[]>(
+    () => initialSessionState.history ?? [],
+  );
   const [prompt, setPrompt] = useState("");
   const [streamingText, setStreamingText] = useState("");
   const [runStatus, setRunStatus] = useState<RunStatus>("idle");
@@ -162,6 +178,26 @@ export function PlaygroundPage() {
     }
   }, []);
 
+  // Persist playground parameters & history cleanly in sessionStorage only
+  useEffect(() => {
+    savePlaygroundSessionState({
+      endpoint,
+      model,
+      stream,
+      maxTokens,
+      temperature,
+      instructions,
+      history,
+    });
+  }, [endpoint, model, stream, maxTokens, temperature, instructions, history]);
+
+  // Keep keyring synced across tab focus changes
+  useEffect(() => {
+    const syncKeyring = () => setKeyring(loadPlaygroundKeyring());
+    window.addEventListener("focus", syncKeyring);
+    return () => window.removeEventListener("focus", syncKeyring);
+  }, []);
+
   // Debounced auto-fetch /v1/models when a plausible Virtual Key is entered
   useEffect(() => {
     const trimmed = virtualKey.trim();
@@ -189,6 +225,13 @@ export function PlaygroundPage() {
     } else {
       clearSessionPlaygroundKey();
     }
+  };
+
+  const handleRemoveSavedKey = () => {
+    if (!keyring.some((k) => k.secretKey === virtualKey)) return;
+    const next = removePlaygroundKey(virtualKey);
+    setKeyring(next);
+    handleVirtualKeyChange(next[0]?.secretKey ?? "");
   };
 
   const handleStop = () => {
@@ -392,20 +435,20 @@ export function PlaygroundPage() {
             <PanelRight className="h-3.5 w-3.5" />
             <span>请求体预览</span>
           </div>
-          <pre className="rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] text-zinc-100 border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] p-3 text-xs overflow-x-auto max-h-56 m-0">
+          <pre className="rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] text-[var(--code-text)] p-3 text-xs overflow-x-auto max-h-56 m-0">
             {JSON.stringify(previewPayload, null, 2)}
           </pre>
         </div>
       </div>
     ) : (
-      <div className="rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] text-zinc-200 border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] p-3 min-h-[260px] max-h-[520px] overflow-y-auto space-y-2 font-mono text-xs">
+      <div className="rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] text-[var(--code-text)] p-3 min-h-[260px] max-h-[520px] overflow-y-auto space-y-2 font-mono text-xs">
         {frames.length === 0 ? (
-          <div className="text-zinc-400">暂无流式报文记录</div>
+          <div className="text-[var(--code-muted)]">暂无流式报文记录</div>
         ) : (
           frames.map((f, idx) => (
-            <div key={idx} className="border-b border-zinc-800 pb-1.5 last:border-b-0">
-              {f.event ? <div className="text-emerald-400">event: {f.event}</div> : null}
-              <div className="text-zinc-300 break-all">data: {f.data}</div>
+            <div key={idx} className="border-b border-white/10 pb-1.5 last:border-b-0">
+              {f.event ? <div className="text-[var(--status-ok)]">event: {f.event}</div> : null}
+              <div className="text-[var(--code-text)] opacity-85 break-all">data: {f.data}</div>
             </div>
           ))
         )}
@@ -413,37 +456,50 @@ export function PlaygroundPage() {
     );
 
   return (
-    <div className="space-y-3">
+    <div className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden flex flex-col">
       {/* Top Compact Workbench Toolbar */}
-      <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <section className="px-3.5 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0 w-full sm:w-auto">
           {/* Session keyring picker + Virtual Key input */}
           <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[230px] sm:flex-1 sm:max-w-sm">
             {keyring.length > 0 ? (
-              <SelectInput
-                aria-label="选择访问密钥"
-                className="w-32 sm:w-36 !h-8 sm:!text-xs shrink-0"
-                value={keyring.some((k) => k.secretKey === virtualKey) ? virtualKey : "__custom__"}
-                onChange={(e) => {
-                  if (e.target.value !== "__custom__") {
-                    handleVirtualKeyChange(e.target.value);
-                  }
-                }}
-              >
-                {keyring.map((k) => (
-                  <option key={k.secretKey} value={k.secretKey}>
-                    {k.label} ({k.keyPrefix})
-                  </option>
-                ))}
-                <option value="__custom__">手动输入...</option>
-              </SelectInput>
+              <>
+                <SelectInput
+                  aria-label="选择访问密钥"
+                  className="w-32 sm:w-36 text-xs shrink-0"
+                  value={keyring.some((k) => k.secretKey === virtualKey) ? virtualKey : "__custom__"}
+                  onChange={(e) => {
+                    if (e.target.value !== "__custom__") {
+                      handleVirtualKeyChange(e.target.value);
+                    }
+                  }}
+                >
+                  {keyring.map((k) => (
+                    <option key={k.secretKey} value={k.secretKey}>
+                      {k.label} ({k.keyPrefix})
+                    </option>
+                  ))}
+                  <option value="__custom__">手动输入...</option>
+                </SelectInput>
+                {keyring.some((k) => k.secretKey === virtualKey) ? (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    aria-label="从会话钥匙串移除当前密钥"
+                    title="从会话钥匙串移除"
+                    onClick={handleRemoveSavedKey}
+                    icon={<Trash2 className="h-3.5 w-3.5" />}
+                    className="w-[34px] !px-0 shrink-0 text-[var(--text-muted)] hover:text-[var(--status-err)]"
+                  />
+                ) : null}
+              </>
             ) : null}
 
             <div className="relative flex-1 min-w-[130px]">
               <TextInput
                 aria-label="Virtual Key"
                 type={showKey ? "text" : "password"}
-                className="!h-8 pr-8 font-mono sm:!text-xs"
+                className="pr-8 font-mono text-xs"
                 value={virtualKey}
                 onChange={(e) => handleVirtualKeyChange(e.target.value)}
                 placeholder="输入 gw-vk-..."
@@ -478,7 +534,7 @@ export function PlaygroundPage() {
                 aria-label="对外模型"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="!h-8 flex-1 sm:w-44 font-mono sm:!text-xs"
+                className="flex-1 sm:w-44 font-mono text-xs"
               >
                 {authorizedModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -492,19 +548,19 @@ export function PlaygroundPage() {
                 aria-label="对外模型"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="!h-8 flex-1 sm:w-44 font-mono sm:!text-xs"
+                className="flex-1 sm:w-44 font-mono text-xs"
                 placeholder="输入模型名或先填密钥"
               />
             )}
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="md"
               aria-label="刷新可用模型"
               disabled={loadingModels || !virtualKey.trim()}
               onClick={() => void loadModelsForKey(virtualKey)}
-              className="h-8 w-8 shrink-0 rounded-[var(--radius-sm)] gw-control-surface flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-[background-color,box-shadow,transform,color] duration-150 active:scale-[0.95] disabled:opacity-45 disabled:shadow-none cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
-            </button>
+              icon={<RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />}
+              className="w-[34px] !px-0 shrink-0"
+            />
           </div>
 
           {modelsError ? (
@@ -513,7 +569,7 @@ export function PlaygroundPage() {
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2.5 w-full sm:w-auto shrink-0">
-          <div className="flex items-center gap-2 px-2.5 h-8 rounded-[var(--radius-sm)] gw-well ring-1 ring-inset ring-[var(--border-hairline)]">
+          <div className="flex items-center gap-2 px-3 h-[34px] rounded-[var(--radius-sm)] bg-[var(--bg-surface)] shadow-[var(--shadow-control)]">
             <SwitchToggle
               id="pg-stream"
               size="sm"
@@ -525,7 +581,7 @@ export function PlaygroundPage() {
 
           <Button
             variant={inspectorOpen ? "primary" : "secondary"}
-            size="sm"
+            size="md"
             icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
             onClick={() => setInspectorOpen((o) => !o)}
           >
@@ -536,13 +592,13 @@ export function PlaygroundPage() {
 
       {/* Main Full-Width Conversation + Collapsible Inspector */}
       <div
-        className={`grid grid-cols-1 gap-4 items-start ${
-          inspectorOpen && isDesktopXl ? "xl:grid-cols-[1fr_340px]" : ""
+        className={`grid grid-cols-1 items-stretch ${
+          inspectorOpen && isDesktopXl ? "xl:grid-cols-[1fr_340px] xl:divide-x divide-[var(--border-hairline)]" : ""
         }`}
       >
-        <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] flex flex-col min-h-[420px] sm:min-h-[calc(100vh-185px)]">
+        <section className="flex flex-col min-h-[420px] sm:min-h-[calc(100vh-180px)] bg-[var(--bg-surface)]">
           {/* Sub-header */}
-          <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
+          <div className="h-[52px] px-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2">
               <Badge tone="neutral" className="font-mono">
                 POST {endpoint}
@@ -614,8 +670,8 @@ export function PlaygroundPage() {
                 <div
                   className={`max-w-[85%] rounded-[var(--radius-md)] px-4 py-3 text-sm ${
                     turn.role === "user"
-                      ? "bg-[var(--accent-brand)] text-white shadow-[var(--shadow-primary-btn)] whitespace-pre-wrap"
-                      : "bg-[var(--bg-well)]/75 ring-1 ring-inset ring-[var(--border-hairline)] text-[var(--text-primary)]"
+                      ? "bg-[var(--accent-brand)] text-[var(--accent-brand-ink)] shadow-[var(--shadow-primary-btn)] whitespace-pre-wrap"
+                      : "bg-[var(--bg-surface-sub)] ring-1 ring-inset ring-[var(--border-hairline)] text-[var(--text-primary)]"
                   }`}
                 >
                   {turn.role === "user" ? (
@@ -631,7 +687,7 @@ export function PlaygroundPage() {
 
             {streamingText ? (
               <div className="gw-notice-in flex justify-start">
-                <div className="max-w-[85%] rounded-[var(--radius-md)] px-4 py-3 bg-[var(--bg-well)]/75 ring-1 ring-inset ring-[var(--accent-brand)]/45 shadow-[0_0_0_3px_var(--accent-brand-ring)] text-[var(--text-primary)]">
+                <div className="max-w-[85%] rounded-[var(--radius-md)] px-4 py-3 bg-[var(--bg-surface-sub)] ring-1 ring-inset ring-[var(--accent-brand)]/45 shadow-[0_0_0_3px_var(--accent-brand-ring)] text-[var(--text-primary)]">
                   <Suspense fallback={<div className="whitespace-pre-wrap">{streamingText}</div>}>
                     <MarkdownMessage content={streamingText} />
                   </Suspense>
@@ -679,7 +735,7 @@ export function PlaygroundPage() {
 
           {/* Inline Compact Telemetry Pill Strip */}
           {hasTelemetry ? (
-            <div className="gw-notice-in px-4 py-2 border-t border-[var(--border-hairline)] bg-[var(--bg-well)]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="gw-notice-in px-4 py-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-[var(--text-secondary)]">
                 <span>首字 {ttftMs !== null ? formatMs(ttftMs) : "—"}</span>
                 <span>总耗时 {durationMs !== null ? formatMs(durationMs) : "—"}</span>
@@ -766,8 +822,8 @@ export function PlaygroundPage() {
 
         {/* Collapsible Right Inspector (side panel on xl+, SlideOver on <xl) */}
         {inspectorOpen && isDesktopXl ? (
-          <aside className="gw-notice-in gw-surface rounded-[var(--radius-md)] overflow-hidden flex flex-col max-h-[calc(100vh-185px)]">
-            <div className="px-3.5 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
+          <aside className="gw-notice-in bg-[var(--bg-surface-sub)] flex flex-col max-h-[calc(100vh-180px)]">
+            <div className="h-[52px] px-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
               <SegmentedControl
                 ariaLabel="检查器页签"
                 value={inspectorTab}

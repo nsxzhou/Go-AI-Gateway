@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, ReceiptText, RefreshCw } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { ChevronLeft, ChevronRight, Play, ReceiptText, RefreshCw } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { listLedger, listTenants, listVirtualKeys } from "../api/admin";
 import type { LedgerQueryFilter, LedgerRow } from "../api/types";
 import { Badge, HttpStatusBadge } from "../components/ui/Badge";
@@ -15,6 +15,15 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 type TimePreset = "all" | "15m" | "1h" | "24h" | "7d" | "custom";
 type StatusPreset = "" | "2xx" | "4xx" | "5xx" | "custom";
 
+function formatIsoToLocalInput(raw: string): string {
+  if (!raw) return "";
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) return raw;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function computePresetRange(preset: Exclude<TimePreset, "all" | "custom">): { from: string } {
   const now = Date.now();
   const offsets: Record<Exclude<TimePreset, "all" | "custom">, number> = {
@@ -27,23 +36,58 @@ function computePresetRange(preset: Exclude<TimePreset, "all" | "custom">): { fr
 }
 
 export function LedgerPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMediaQuery("(max-width: 767px)");
-  const initialModel = searchParams.get("model") ?? "";
   const highlightRequestId = searchParams.get("highlight") ?? "";
 
-  const [tenantId, setTenantId] = useState("");
-  const [virtualKeyId, setVirtualKeyId] = useState("");
-  const [modelQuery, setModelQuery] = useState(initialModel);
-  const [statusPreset, setStatusPreset] = useState<StatusPreset>("");
-  const [customStatus, setCustomStatus] = useState("");
-  const [timePreset, setTimePreset] = useState<TimePreset>("all");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const tenantId = searchParams.get("tenant_id") ?? "";
+  const virtualKeyId = searchParams.get("virtual_key_id") ?? "";
+  const modelQuery = searchParams.get("model") ?? "";
+
+  const rawStatus = searchParams.get("status") ?? "";
+  const isDirectThreeDigit = /^\d{3}$/.test(rawStatus);
+  const statusPreset: StatusPreset =
+    rawStatus === "2xx" || rawStatus === "4xx" || rawStatus === "5xx" || rawStatus === "custom"
+      ? rawStatus
+      : isDirectThreeDigit
+        ? "custom"
+        : "";
+  const customStatus = searchParams.get("custom_status") ?? (isDirectThreeDigit ? rawStatus : "");
+
+  const rawTime = searchParams.get("time") ?? "";
+  const rawFrom = searchParams.get("from") ?? "";
+  const rawTo = searchParams.get("to") ?? "";
+  const timePreset: TimePreset =
+    rawTime === "15m" || rawTime === "1h" || rawTime === "24h" || rawTime === "7d" || rawTime === "custom"
+      ? rawTime
+      : rawFrom || rawTo
+        ? "custom"
+        : "all";
+  const customFrom = formatIsoToLocalInput(rawFrom);
+  const customTo = formatIsoToLocalInput(rawTo);
+
+  const rawPage = Number(searchParams.get("page") ?? "1");
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  const rawPageSize = Number(searchParams.get("page_size") ?? "20");
+  const pageSize = rawPageSize === 50 || rawPageSize === 100 ? rawPageSize : 20;
+
   const [manualSelectedRow, setManualSelectedRow] = useState<LedgerRow | null>(null);
   const [dismissedHighlight, setDismissedHighlight] = useState("");
+
+  const patchParams = (updates: Record<string, string | null>, resetPage = true) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      for (const [k, v] of Object.entries(updates)) {
+        if (v === null || v === "") next.delete(k);
+        else next.set(k, v);
+      }
+      if (resetPage && !("page" in updates)) {
+        next.delete("page");
+      }
+      return next;
+    }, { replace: true });
+  };
 
   const tenantsQuery = useQuery({ queryKey: ["tenants"], queryFn: listTenants });
   const vkeysQuery = useQuery({
@@ -69,12 +113,12 @@ export function LedgerPage() {
     }
 
     if (timePreset === "custom") {
-      if (customFrom) {
-        const d = new Date(customFrom);
+      if (rawFrom) {
+        const d = new Date(rawFrom);
         if (!Number.isNaN(d.getTime())) f.from = d.toISOString();
       }
-      if (customTo) {
-        const d = new Date(customTo);
+      if (rawTo) {
+        const d = new Date(rawTo);
         if (!Number.isNaN(d.getTime())) f.to = d.toISOString();
       }
     } else if (timePreset !== "all") {
@@ -89,8 +133,8 @@ export function LedgerPage() {
     statusPreset,
     customStatus,
     timePreset,
-    customFrom,
-    customTo,
+    rawFrom,
+    rawTo,
     page,
     pageSize,
   ]);
@@ -120,18 +164,9 @@ export function LedgerPage() {
   );
 
   const resetFilters = () => {
-    setTenantId("");
-    setVirtualKeyId("");
-    setModelQuery("");
-    setStatusPreset("");
-    setCustomStatus("");
-    setTimePreset("all");
-    setCustomFrom("");
-    setCustomTo("");
-    setPage(1);
-    if (searchParams.has("model") || searchParams.has("highlight")) {
-      setSearchParams({});
-    }
+    setSearchParams({}, { replace: true });
+    setManualSelectedRow(null);
+    setDismissedHighlight("");
   };
 
   return (
@@ -173,12 +208,10 @@ export function LedgerPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 flex-1">
               <SelectInput
                 aria-label="按租户筛选"
-                className="!h-8 sm:!text-xs"
+                className="text-xs"
                 value={tenantId}
                 onChange={(e) => {
-                  setTenantId(e.target.value);
-                  setVirtualKeyId("");
-                  setPage(1);
+                  patchParams({ tenant_id: e.target.value, virtual_key_id: null });
                 }}
               >
                 <option value="">全部租户</option>
@@ -191,11 +224,10 @@ export function LedgerPage() {
 
               <SelectInput
                 aria-label="按访问密钥筛选"
-                className="!h-8 sm:!text-xs"
+                className="text-xs"
                 value={virtualKeyId}
                 onChange={(e) => {
-                  setVirtualKeyId(e.target.value);
-                  setPage(1);
+                  patchParams({ virtual_key_id: e.target.value });
                 }}
               >
                 <option value="">全部密钥</option>
@@ -210,8 +242,7 @@ export function LedgerPage() {
                 ariaLabel="按模型筛选"
                 value={modelQuery}
                 onChange={(next) => {
-                  setModelQuery(next);
-                  setPage(1);
+                  patchParams({ model: next });
                 }}
                 placeholder="对外模型 / 重定向模型"
               />
@@ -219,11 +250,14 @@ export function LedgerPage() {
               <div className="flex items-center gap-2">
                 <SelectInput
                   aria-label="按 HTTP 状态筛选"
-                  className="!h-8 sm:!text-xs"
+                  className="text-xs"
                   value={statusPreset}
                   onChange={(e) => {
-                    setStatusPreset(e.target.value as StatusPreset);
-                    setPage(1);
+                    const nextStatus = e.target.value as StatusPreset;
+                    patchParams({
+                      status: nextStatus || null,
+                      custom_status: nextStatus === "custom" ? customStatus : null,
+                    });
                   }}
                 >
                   <option value="">全部状态码</option>
@@ -235,12 +269,11 @@ export function LedgerPage() {
                 {statusPreset === "custom" ? (
                   <TextInput
                     aria-label="三位 HTTP 状态码"
-                    className="!h-8 w-20 font-mono sm:!text-xs"
+                    className="w-20 font-mono text-xs"
                     value={customStatus}
                     maxLength={3}
                     onChange={(e) => {
-                      setCustomStatus(e.target.value);
-                      setPage(1);
+                      patchParams({ status: "custom", custom_status: e.target.value });
                     }}
                     placeholder="429"
                   />
@@ -249,11 +282,15 @@ export function LedgerPage() {
 
               <SelectInput
                 aria-label="时间范围预设"
-                className="!h-8 sm:!text-xs"
+                className="text-xs"
                 value={timePreset}
                 onChange={(e) => {
-                  setTimePreset(e.target.value as TimePreset);
-                  setPage(1);
+                  const nextTime = e.target.value as TimePreset;
+                  patchParams({
+                    time: nextTime === "all" ? null : nextTime,
+                    from: nextTime === "custom" ? rawFrom || null : null,
+                    to: nextTime === "custom" ? rawTo || null : null,
+                  });
                 }}
               >
                 <option value="all">全部时间</option>
@@ -266,12 +303,12 @@ export function LedgerPage() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
+              <Button variant="ghost" size="md" onClick={resetFilters}>
                 重置
               </Button>
               <Button
                 variant="secondary"
-                size="sm"
+                size="md"
                 loading={ledgerQuery.isFetching}
                 icon={<RefreshCw className="h-3.5 w-3.5" />}
                 onClick={() => void ledgerQuery.refetch()}
@@ -286,21 +323,19 @@ export function LedgerPage() {
               <span>起：</span>
               <TextInput
                 type="datetime-local"
-                className="w-52 !h-8 sm:!text-xs"
+                className="w-52 text-xs"
                 value={customFrom}
                 onChange={(e) => {
-                  setCustomFrom(e.target.value);
-                  setPage(1);
+                  patchParams({ time: "custom", from: e.target.value || null });
                 }}
               />
               <span>止：</span>
               <TextInput
                 type="datetime-local"
-                className="w-52 !h-8 sm:!text-xs"
+                className="w-52 text-xs"
                 value={customTo}
                 onChange={(e) => {
-                  setCustomTo(e.target.value);
-                  setPage(1);
+                  patchParams({ time: "custom", to: e.target.value || null });
                 }}
               />
             </div>
@@ -364,7 +399,7 @@ export function LedgerPage() {
                 </div>
               ))}
             </div>
-            <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-well)]/55 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+            <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
               <div className="tabular-nums">
                 共 <strong>{formatNumber(meta.total)}</strong> 条 · 第 {meta.page} / {totalPages} 页
               </div>
@@ -374,7 +409,9 @@ export function LedgerPage() {
                   size="sm"
                   disabled={meta.page <= 1}
                   icon={<ChevronLeft className="h-3.5 w-3.5" />}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() =>
+                    patchParams({ page: page > 2 ? String(page - 1) : null }, false)
+                  }
                 >
                   上一页
                 </Button>
@@ -383,7 +420,7 @@ export function LedgerPage() {
                   size="sm"
                   disabled={meta.page >= totalPages}
                   icon={<ChevronRight className="h-3.5 w-3.5" />}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() => patchParams({ page: String(Math.min(totalPages, page + 1)) }, false)}
                 >
                   下一页
                 </Button>
@@ -395,14 +432,14 @@ export function LedgerPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">请求时间 / Request ID</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">租户 / 密钥</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">接口与模型</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">路由渠道</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Token 用量</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">首字 / 总耗时</th>
-                    <th className="py-2.5 px-4 font-semibold whitespace-nowrap">状态</th>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[11px] font-medium text-[var(--text-muted)]">
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">请求时间 / Request ID</th>
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">租户 / 密钥</th>
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">接口与模型</th>
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">路由渠道</th>
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">Token 用量</th>
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">首字 / 总耗时</th>
+                    <th className="py-2.5 px-4 font-medium whitespace-nowrap">状态</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -482,7 +519,7 @@ export function LedgerPage() {
             </div>
 
             {/* Pagination footer */}
-            <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-well)]/55 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+            <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
               <div className="tabular-nums">
                 共 <strong>{formatNumber(meta.total)}</strong> 条 · 第 {meta.page} / {totalPages} 页
               </div>
@@ -491,11 +528,11 @@ export function LedgerPage() {
                 <span>每页</span>
                 <SelectInput
                   aria-label="每页条数"
-                  className="w-20 !h-8 sm:!text-xs"
+                  className="w-20 text-xs"
                   value={pageSize}
                   onChange={(e) => {
-                    setPageSize(Number(e.target.value));
-                    setPage(1);
+                    const nextSize = Number(e.target.value);
+                    patchParams({ page_size: nextSize === 20 ? null : String(nextSize) });
                   }}
                 >
                   <option value={20}>20</option>
@@ -508,7 +545,9 @@ export function LedgerPage() {
                   size="sm"
                   disabled={meta.page <= 1}
                   icon={<ChevronLeft className="h-3.5 w-3.5" />}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() =>
+                    patchParams({ page: page > 2 ? String(page - 1) : null }, false)
+                  }
                 >
                   上一页
                 </Button>
@@ -517,7 +556,7 @@ export function LedgerPage() {
                   size="sm"
                   disabled={meta.page >= totalPages}
                   icon={<ChevronRight className="h-3.5 w-3.5" />}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() => patchParams({ page: String(Math.min(totalPages, page + 1)) }, false)}
                 >
                   下一页
                 </Button>
@@ -540,10 +579,43 @@ export function LedgerPage() {
         }}
         title="请求详情"
         description={selectedRow ? formatDateTime(selectedRow.created_at) : undefined}
+        footer={
+          selectedRow ? (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setManualSelectedRow(null);
+                  if (highlightRequestId) setDismissedHighlight(highlightRequestId);
+                }}
+              >
+                关闭
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Play className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  const replayModel = selectedRow.model_name || selectedRow.upstream_model || "";
+                  const replayEndpoint =
+                    selectedRow.endpoint === "/v1/responses"
+                      ? "/v1/responses"
+                      : "/v1/chat/completions";
+                  const params = new URLSearchParams({ endpoint: replayEndpoint });
+                  if (replayModel) params.set("model", replayModel);
+                  navigate(`/playground?${params.toString()}`);
+                }}
+              >
+                在 Playground 重放
+              </Button>
+            </>
+          ) : undefined
+        }
       >
         {selectedRow ? (
           <div className="space-y-4 text-xs">
-            <div className="rounded-[var(--radius-sm)] gw-well p-3 flex items-center justify-between gap-2">
+            <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[var(--text-muted)]">Request ID</div>
                 <div className="font-mono text-[var(--text-primary)] break-all mt-0.5">
@@ -552,6 +624,35 @@ export function LedgerPage() {
               </div>
               <CopyButton value={selectedRow.request_id} />
             </div>
+
+            {selectedRow.duration_ms > 0 ? (
+              <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                  <span>耗时分段（总计 {formatMs(selectedRow.duration_ms)}）</span>
+                  <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                    {selectedRow.stream
+                      ? `首字 ${formatMs(selectedRow.ttft_ms)} · 生成 ${formatMs(Math.max(0, selectedRow.duration_ms - selectedRow.ttft_ms))}`
+                      : `阻塞响应 ${formatMs(selectedRow.duration_ms)}`}
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[var(--bg-well)] overflow-hidden flex">
+                  {selectedRow.stream && selectedRow.ttft_ms > 0 ? (
+                    <div
+                      className="h-full bg-[var(--chart-line-ttft)] transition-all duration-300"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round((selectedRow.ttft_ms / selectedRow.duration_ms) * 100),
+                        )}%`,
+                      }}
+                    />
+                  ) : null}
+                  <div
+                    className="h-full bg-[var(--accent-brand)]/75 flex-1 transition-all duration-300"
+                  />
+                </div>
+              </div>
+            ) : null}
 
             {selectedRow.usage_estimated ? (
               <div className="rounded-[var(--radius-sm)] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-[var(--status-warn)]">
@@ -619,7 +720,13 @@ export function LedgerPage() {
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">错误码</dt>
-                <dd className="mt-0.5 font-mono text-[var(--status-err)] m-0">
+                <dd
+                  className={`mt-0.5 font-mono m-0 ${
+                    selectedRow.error_code
+                      ? "text-[var(--status-err)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
                   {selectedRow.error_code || "—"}
                 </dd>
               </div>
