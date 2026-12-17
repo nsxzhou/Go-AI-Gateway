@@ -8,6 +8,8 @@ import {
   LogOut,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   ReceiptText,
   Search,
   Server,
@@ -17,9 +19,11 @@ import {
   X,
 } from "lucide-react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { fetchReadyz } from "../api/admin";
+import { fetchReadyz, listChannels } from "../api/admin";
 import { useAuth } from "../auth/useAuth";
 import { CommandPalette } from "../components/CommandPalette";
+import { GatewayMark } from "../components/ui/GatewayMark";
+import { loadSidebarCollapsed, saveSidebarCollapsed } from "../lib/playgroundSession";
 import { useAnimatedPresence } from "../lib/useAnimatedPresence";
 import { useTheme } from "../theme/useTheme";
 
@@ -33,13 +37,26 @@ const navItems = [
   { to: "/playground", label: "在线测试", icon: Terminal },
 ] as const;
 
+function isNavActive(pathname: string, to: string) {
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
+
 export function ConsoleShell() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
+  const [collapsed, setCollapsed] = useState<boolean>(() => loadSidebarCollapsed());
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mobileOverlay = useAnimatedPresence(mobileOpen, 160);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      saveSidebarCollapsed(next);
+      return next;
+    });
+  };
 
   const navLinkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
   const railIndicatorRef = useRef<HTMLSpanElement | null>(null);
@@ -51,6 +68,17 @@ export function ConsoleShell() {
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
+
+  const channelsQuery = useQuery({
+    queryKey: ["channels"],
+    queryFn: listChannels,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const hasChannelAnomaly = (channelsQuery.data ?? []).some(
+    (ch) => ch.circuit_state !== "closed",
+  );
 
   const activeNav = navItems.find((item) => location.pathname.startsWith(item.to)) ?? navItems[0];
   const readyStatus = readyzQuery.data?.status;
@@ -68,8 +96,8 @@ export function ConsoleShell() {
         return;
       }
 
-      const top = activeEl.offsetTop + 8;
-      const barHeight = Math.max(12, height - 16);
+      const top = activeEl.offsetTop + 9;
+      const barHeight = Math.max(12, height - 18);
 
       if (!animate) {
         indicator.style.transition = "none";
@@ -109,22 +137,28 @@ export function ConsoleShell() {
           />
         ) : null}
 
-        {/* Slim 60px desktop icon rail + mobile drawer */}
+        {/* Collapsible desktop sidebar + mobile drawer */}
         <aside
           aria-label="主导航栏"
-          className={`fixed inset-y-0 left-0 z-40 flex flex-col justify-between bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] transition-transform duration-240 ease-[var(--ease-out)] lg:sticky lg:top-0 lg:h-screen lg:w-[60px] lg:translate-x-0 lg:shadow-none ${
+          className={`fixed inset-y-0 left-0 z-40 flex flex-col justify-between bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] overflow-x-hidden transition-[width,transform] duration-220 ease-[var(--ease-out)] lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none ${
+            collapsed ? "lg:w-[60px]" : "lg:w-[216px]"
+          } ${
             mobileOpen
               ? "w-60 translate-x-0 shadow-[var(--shadow-elevated)]"
               : "w-60 -translate-x-full"
           }`}
         >
-          <div className="flex flex-col items-stretch lg:items-center py-3 px-2.5 lg:px-0 gap-4">
-            <div className="flex items-center justify-between lg:justify-center px-1.5 lg:px-0">
-              <div className="flex items-center gap-2.5">
-                <div className="h-[34px] w-[34px] rounded-[var(--radius-sm)] bg-[var(--accent-ink)] text-[var(--accent-ink-contrast)] shadow-[0_1px_2px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center justify-center font-mono text-xs font-extrabold tracking-tight shrink-0">
-                  GW
-                </div>
-                <span className="text-sm font-bold tracking-tight lg:hidden">AI Gateway</span>
+          <div className="flex flex-col items-stretch">
+            <div className="h-[52px] flex items-center justify-between px-[14px] border-b border-[var(--border-hairline)] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <GatewayMark />
+                <span
+                  className={`text-[13px] font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap transition-opacity duration-150 ${
+                    collapsed ? "lg:hidden" : ""
+                  }`}
+                >
+                  AI Gateway
+                </span>
               </div>
               <button
                 type="button"
@@ -136,7 +170,7 @@ export function ConsoleShell() {
               </button>
             </div>
 
-            <nav className="relative flex flex-col gap-1.5 lg:items-center w-full">
+            <nav className="relative flex flex-col gap-1 py-3 px-[11px] w-full">
               <span
                 ref={railIndicatorRef}
                 aria-hidden="true"
@@ -145,8 +179,10 @@ export function ConsoleShell() {
               />
               {navItems.map((item) => {
                 const Icon = item.icon;
+                const showAlertDot = item.to === "/channels" && hasChannelAnomaly;
+                const isActive = isNavActive(location.pathname, item.to);
                 return (
-                  <Tooltip.Root key={item.to}>
+                  <Tooltip.Root key={item.to} open={collapsed ? undefined : false}>
                     <Tooltip.Trigger asChild>
                       <NavLink
                         ref={(el) => {
@@ -156,16 +192,24 @@ export function ConsoleShell() {
                         to={item.to}
                         onClick={() => setMobileOpen(false)}
                         aria-label={item.label}
-                        className={({ isActive }) =>
-                          `relative flex items-center gap-3 px-3 py-2.5 lg:px-0 lg:py-0 lg:w-10 lg:h-10 lg:justify-center rounded-[var(--radius-sm)] text-sm font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-[var(--ease-snap)] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] ${
-                            isActive
-                              ? "bg-[var(--bg-surface)] text-[var(--accent-brand-text)] shadow-[var(--shadow-control)] font-semibold"
-                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
-                          }`
-                        }
+                        className={`relative flex items-center gap-2.5 h-[38px] px-[10px] rounded-[var(--radius-sm)] text-[13px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-[var(--ease-snap)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] whitespace-nowrap ${
+                          isActive
+                            ? "bg-[var(--bg-surface)] text-[var(--accent-brand-text)] shadow-[var(--shadow-control)] font-semibold"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
+                        }`}
                       >
                         <Icon className="h-[18px] w-[18px] shrink-0" />
-                        <span className="lg:hidden">{item.label}</span>
+                        <span className={collapsed ? "lg:hidden" : ""}>{item.label}</span>
+                        {showAlertDot ? (
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full bg-[var(--status-err)] shrink-0 ${
+                              collapsed
+                                ? "ml-auto lg:ml-0 lg:absolute lg:top-1.5 lg:right-1.5 lg:ring-2 lg:ring-[var(--bg-rail)]"
+                                : "ml-auto"
+                            }`}
+                          />
+                        ) : null}
                       </NavLink>
                     </Tooltip.Trigger>
                     <Tooltip.Portal>
@@ -183,21 +227,55 @@ export function ConsoleShell() {
             </nav>
           </div>
 
-          <div className="flex flex-col lg:items-center gap-2 py-3 px-2.5 lg:px-0 border-t border-[var(--border-hairline)] lg:border-t-0">
-            <Tooltip.Root>
+          <div className="flex flex-col gap-1 py-3 px-[11px] border-t border-[var(--border-hairline)]">
+            <Tooltip.Root open={collapsed ? undefined : false}>
+              <Tooltip.Trigger asChild>
+                <button
+                  type="button"
+                  onClick={toggleCollapsed}
+                  aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
+                  title={collapsed ? "展开侧边栏" : "收起侧边栏"}
+                  className={`hidden lg:flex w-full items-center gap-2.5 h-[38px] rounded-[var(--radius-sm)] text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-[background-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] ${
+                    collapsed ? "justify-center px-0" : "px-[10px]"
+                  }`}
+                >
+                  {collapsed ? (
+                    <PanelLeftOpen className="h-[18px] w-[18px] shrink-0" />
+                  ) : (
+                    <PanelLeftClose className="h-[18px] w-[18px] shrink-0" />
+                  )}
+                  <span className={collapsed ? "lg:hidden" : ""}>
+                    {collapsed ? "展开侧边栏" : "收起侧边栏"}
+                  </span>
+                </button>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content
+                  side="right"
+                  sideOffset={10}
+                  className="gw-tooltip hidden lg:block z-50 rounded-[var(--radius-xs)] px-2.5 py-1 text-xs font-medium bg-[var(--accent-ink)] text-[var(--accent-ink-contrast)] shadow-[var(--shadow-elevated)]"
+                >
+                  {collapsed ? "展开侧边栏" : "收起侧边栏"}
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+
+            <Tooltip.Root open={collapsed ? undefined : false}>
               <Tooltip.Trigger asChild>
                 <button
                   type="button"
                   onClick={toggleTheme}
                   aria-label={theme === "light" ? "切换深色模式" : "切换浅色模式"}
-                  className="flex items-center gap-3 px-3 py-2 lg:px-0 lg:py-0 lg:w-10 lg:h-10 lg:justify-center rounded-[var(--radius-sm)] text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-[background-color,color,transform] duration-150 active:scale-[0.95] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)]"
+                  className={`flex w-full items-center gap-2.5 h-[38px] rounded-[var(--radius-sm)] text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-[background-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] ${
+                    collapsed ? "lg:justify-center lg:px-0 px-[10px]" : "px-[10px]"
+                  }`}
                 >
                   {theme === "light" ? (
-                    <Moon className="h-[17px] w-[17px] shrink-0" />
+                    <Moon className="h-[18px] w-[18px] shrink-0" />
                   ) : (
-                    <Sun className="h-[17px] w-[17px] shrink-0" />
+                    <Sun className="h-[18px] w-[18px] shrink-0" />
                   )}
-                  <span className="lg:hidden">
+                  <span className={collapsed ? "lg:hidden" : ""}>
                     {theme === "light" ? "深色模式" : "浅色模式"}
                   </span>
                 </button>
@@ -217,8 +295,8 @@ export function ConsoleShell() {
 
         {/* Main viewport */}
         <div className="flex-1 min-w-0 flex flex-col">
-          <header className="sticky top-0 z-20 h-[54px] bg-[var(--bg-header-glass)] backdrop-blur-md border-b border-[var(--border-hairline)] px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0">
-            <div className="flex items-center gap-3.5 min-w-0">
+          <header className="sticky top-0 z-20 h-[52px] bg-[var(--bg-header-glass)] backdrop-blur-md border-b border-[var(--border-hairline)] px-4 lg:px-7 flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
@@ -228,7 +306,7 @@ export function ConsoleShell() {
                 <Menu className="h-4 w-4" />
               </button>
 
-              <h1 className="text-sm font-bold tracking-tight text-[var(--text-primary)] m-0 truncate">
+              <h1 className="text-sm font-semibold tracking-tight text-[var(--text-primary)] m-0 truncate">
                 {activeNav.label}
               </h1>
 
@@ -236,13 +314,13 @@ export function ConsoleShell() {
                 type="button"
                 onClick={() => setPaletteOpen(true)}
                 aria-label="快速跳转命令面板"
-                className="hidden md:flex items-center justify-between gap-4 h-8 w-64 px-2.5 rounded-[var(--radius-sm)] gw-well ring-1 ring-inset ring-[var(--border-hairline)] hover:ring-[var(--border-strong)] text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-[color,box-shadow,transform] duration-150 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)]"
+                className="hidden md:flex items-center justify-between gap-3 h-8 w-[300px] px-2.5 rounded-[var(--radius-sm)] gw-well text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-[color,box-shadow,transform] duration-150 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)]"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
                   <Search className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">搜索渠道、模型或密钥...</span>
+                  <span className="truncate">搜索渠道、模型、密钥或 request_id...</span>
                 </span>
-                <kbd className="font-mono text-xs px-1.5 py-0 rounded-[var(--radius-xs)] bg-[var(--bg-surface)] shadow-[var(--shadow-control)] text-[var(--text-secondary)]">
+                <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-surface)] shadow-[0_1px_0_rgba(17,17,20,0.12),0_0_0_1px_rgba(17,17,20,0.06)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5),0_0_0_1px_rgba(255,255,255,0.1)] text-[var(--text-secondary)] shrink-0">
                   ⌘K
                 </kbd>
               </button>
@@ -250,12 +328,12 @@ export function ConsoleShell() {
 
             <div className="flex items-center gap-2.5 shrink-0">
               <div
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ring-1 ring-inset ${
+                className={`inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full text-xs font-medium ${
                   readyStatus === "ready"
-                    ? "bg-[var(--status-ok-bg)] text-[var(--status-ok)] ring-[var(--status-ok-border)]"
+                    ? "bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
                     : readyStatus === "not_ready"
-                      ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)] ring-[var(--status-warn-border)]"
-                      : "bg-[var(--bg-muted)] text-[var(--text-secondary)] ring-[var(--border-hairline)]"
+                      ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                      : "bg-[var(--bg-well)] text-[var(--text-secondary)]"
                 }`}
                 title={
                   readyStatus === "not_ready" && readyReason
@@ -303,6 +381,7 @@ export function ConsoleShell() {
 
               <button
                 type="button"
+                aria-label="退出"
                 onClick={() => void logout()}
                 className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-sm)] gw-control-surface text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-[background-color,box-shadow,transform,color] duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)]"
               >
@@ -312,7 +391,7 @@ export function ConsoleShell() {
             </div>
           </header>
 
-          <main className="flex-1 px-4 py-5 lg:px-6 max-w-[1440px] w-full mx-auto">
+          <main className="flex-1 px-4 py-5 lg:px-7 max-w-[1440px] w-full mx-auto">
             <Outlet />
           </main>
         </div>
