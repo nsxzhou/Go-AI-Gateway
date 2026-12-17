@@ -1,159 +1,183 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --bg-canvas: #faf9f6;
-  --bg-rail: #f4f2ec;
-  --bg-well: #efeae0;
+  --bg-canvas: #f7f7f8;
+  --bg-rail: #f1f1f4;
+  --bg-well: #ececef;
   --bg-surface: #ffffff;
-  --bg-surface-hover: #f8f7f3;
-  --bg-muted: #f0ede5;
-  --bg-header-glass: rgba(255, 255, 255, 0.86);
-  --bg-code-block: #16161a;
-  --border-hairline: rgba(20, 20, 19, 0.065);
-  --border-subtle: rgba(20, 20, 19, 0.095);
-  --border-strong: rgba(20, 20, 19, 0.2);
-  --text-primary: #141413;
-  --text-secondary: #52514e;
-  --text-muted: #595853;
+  --bg-surface-sub: #fafafb;
+  --bg-surface-hover: #f5f5f7;
+  --bg-muted: #ededf0;
+  --bg-header-glass: rgba(247, 247, 248, 0.86);
+  --bg-code-block: #141519;
+  --border-hairline: rgba(17, 17, 20, 0.065);
+  --border-subtle: rgba(17, 17, 20, 0.095);
+  --border-strong: rgba(17, 17, 20, 0.19);
+  --text-primary: #111114;
+  --text-secondary: #4e4f56;
+  --text-muted: #5f616b;
   --accent-brand: #2563eb;
   --accent-brand-hover: #1d4ed8;
   --accent-brand-text: #1d4ed8;
   --accent-brand-ink: #ffffff;
-  --accent-brand-soft: #eff6ff;
-  --accent-brand-ring: rgba(37, 99, 235, 0.18);
-  --accent-ink: #141413;
+  --accent-brand-soft: rgba(37, 99, 235, 0.085);
+  --accent-brand-ring: rgba(37, 99, 235, 0.2);
+  --accent-ink: #111114;
   --accent-ink-contrast: #ffffff;
   --status-ok: #15803d;
   --status-ok-bg: #ecfdf5;
-  --status-ok-border: rgba(21, 128, 61, 0.24);
-  --status-warn: #b45309;
+  --status-ok-border: rgba(21, 128, 61, 0.22);
+  --status-warn: #9a4d06;
   --status-warn-bg: #fffbeb;
-  --status-warn-border: rgba(180, 83, 9, 0.26);
+  --status-warn-border: rgba(154, 77, 6, 0.24);
   --status-err: #b91c1c;
   --status-err-bg: #fef2f2;
-  --status-err-border: rgba(185, 28, 28, 0.24);
+  --status-err-border: rgba(185, 28, 28, 0.22);
   --shadow-control:
-    0 1px 2px rgba(20, 20, 19, 0.055),
-    0 0 0 1px rgba(20, 20, 19, 0.085),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --shadow-control-hover:
-    0 2px 6px -1px rgba(20, 20, 19, 0.09),
-    0 0 0 1px rgba(20, 20, 19, 0.14),
+    0 1px 1.5px rgba(17, 17, 20, 0.045),
+    0 0 0 1px rgba(17, 17, 20, 0.075),
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-control-hover:
+    0 2px 6px -1px rgba(17, 17, 20, 0.08),
+    0 0 0 1px rgba(17, 17, 20, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
   --shadow-primary-btn:
-    0 1px 2px rgba(29, 78, 216, 0.24),
-    0 0 0 1px rgba(29, 78, 216, 0.85),
+    0 1px 2px rgba(29, 78, 216, 0.22),
+    0 0 0 1px rgba(29, 78, 216, 0.88),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   --shadow-primary-btn-hover:
-    0 4px 10px -2px rgba(37, 99, 235, 0.34),
+    0 4px 10px -2px rgba(37, 99, 235, 0.3),
     0 0 0 1px rgba(29, 78, 216, 0.95),
     inset 0 1px 0 rgba(255, 255, 255, 0.26);
   --shadow-danger-btn:
-    0 1px 2px rgba(185, 28, 28, 0.24),
+    0 1px 2px rgba(185, 28, 28, 0.22),
     0 0 0 1px rgba(185, 28, 28, 0.88),
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
   --shadow-danger-btn-hover:
-    0 4px 10px -2px rgba(220, 38, 38, 0.32),
+    0 4px 10px -2px rgba(220, 38, 38, 0.3),
     0 0 0 1px rgba(153, 27, 27, 0.95),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   --shadow-surface:
-    0 0 0 1px rgba(20, 20, 19, 0.065),
-    0 1px 2px rgba(20, 20, 19, 0.04),
-    0 6px 16px -4px rgba(20, 20, 19, 0.045);
+    0 0 0 1px rgba(17, 17, 20, 0.055),
+    0 1px 2px rgba(17, 17, 20, 0.035),
+    0 8px 20px -6px rgba(17, 17, 20, 0.045);
   --shadow-elevated:
-    0 0 0 1px rgba(20, 20, 19, 0.085),
-    0 10px 24px -6px rgba(20, 20, 19, 0.1),
-    0 24px 48px -12px rgba(20, 20, 19, 0.14),
+    0 0 0 1px rgba(17, 17, 20, 0.08),
+    0 12px 28px -6px rgba(17, 17, 20, 0.11),
+    0 24px 52px -12px rgba(17, 17, 20, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --shadow-inset-well: inset 0 1px 2px rgba(20, 20, 19, 0.045);
-  --dot-grid-color: rgba(20, 20, 19, 0.085);
-  --chart-bar: #141413;
+  --shadow-inset-well: inset 0 1px 2px rgba(17, 17, 20, 0.04);
+  --dot-grid-color: rgba(17, 17, 20, 0.08);
+  --chart-bar: #3f424a;
   --chart-bar-peak: #2563eb;
+  --chart-token: #2563eb;
   --chart-line-err: #dc2626;
+  --chart-err-top: rgba(220, 38, 38, 0.14);
+  --chart-err-bottom: rgba(220, 38, 38, 0);
   --chart-line-ttft: #2563eb;
+  --chart-ttft-top: rgba(37, 99, 235, 0.16);
+  --chart-ttft-bottom: rgba(37, 99, 235, 0);
   --chart-line-e2e: #b45309;
-  --chart-grid: rgba(20, 20, 19, 0.065);
-  --chart-axis: #666560;
+  --chart-e2e-top: rgba(180, 83, 9, 0.12);
+  --chart-e2e-bottom: rgba(180, 83, 9, 0);
+  --chart-grid: rgba(17, 17, 20, 0.055);
+  --chart-line: rgba(17, 17, 20, 0.1);
+  --chart-axis: #5f616b;
+  --chart-tooltip-bg: rgba(255, 255, 255, 0.96);
+  --chart-tooltip-border: rgba(17, 17, 20, 0.1);
+  --chart-tooltip-text: #111114;
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-canvas: #131316;
-  --bg-rail: #18181b;
-  --bg-well: #151519;
-  --bg-surface: #1b1b1f;
-  --bg-surface-hover: #232329;
-  --bg-muted: #26262d;
-  --bg-header-glass: rgba(24, 24, 27, 0.84);
-  --bg-code-block: #101013;
+  --bg-canvas: #0f1013;
+  --bg-rail: #141519;
+  --bg-well: #16181f;
+  --bg-surface: #181a20;
+  --bg-surface-sub: #15171c;
+  --bg-surface-hover: #20232b;
+  --bg-muted: #23262f;
+  --bg-header-glass: rgba(15, 16, 19, 0.86);
+  --bg-code-block: #0c0d10;
   --border-hairline: rgba(255, 255, 255, 0.075);
-  --border-subtle: rgba(255, 255, 255, 0.095);
-  --border-strong: rgba(255, 255, 255, 0.19);
-  --text-primary: #f4f4f5;
-  --text-secondary: #b0b0ba;
-  --text-muted: #9898a3;
+  --border-subtle: rgba(255, 255, 255, 0.105);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --text-primary: #f3f4f6;
+  --text-secondary: #b4b8c4;
+  --text-muted: #9197a6;
   --accent-brand: #2563eb;
-  --accent-brand-hover: #3b82f6;
-  --accent-brand-text: #60a5fa;
+  --accent-brand-hover: #1d4ed8;
+  --accent-brand-text: #74b3ff;
   --accent-brand-ink: #ffffff;
-  --accent-brand-soft: rgba(37, 99, 235, 0.16);
+  --accent-brand-soft: rgba(59, 130, 246, 0.15);
   --accent-brand-ring: rgba(59, 130, 246, 0.32);
-  --accent-ink: #f4f4f5;
-  --accent-ink-contrast: #131316;
+  --accent-ink: #f3f4f6;
+  --accent-ink-contrast: #0f1013;
   --status-ok: #34d399;
   --status-ok-bg: rgba(16, 185, 129, 0.14);
-  --status-ok-border: rgba(52, 211, 153, 0.28);
+  --status-ok-border: rgba(52, 211, 153, 0.26);
   --status-warn: #fbbf24;
   --status-warn-bg: rgba(245, 158, 11, 0.14);
-  --status-warn-border: rgba(251, 191, 36, 0.28);
-  --status-err: #f87171;
+  --status-warn-border: rgba(251, 191, 36, 0.26);
+  --status-err: #ff7b7b;
   --status-err-bg: rgba(239, 68, 68, 0.15);
-  --status-err-border: rgba(248, 113, 113, 0.3);
+  --status-err-border: rgba(255, 123, 123, 0.28);
   --shadow-control:
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(255, 255, 255, 0.085),
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.09),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-control-hover:
-    0 2px 6px rgba(0, 0, 0, 0.48),
-    0 0 0 1px rgba(255, 255, 255, 0.145),
+    0 2px 6px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(255, 255, 255, 0.15),
     inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --shadow-primary-btn:
     0 1px 2px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(59, 130, 246, 0.48),
+    0 0 0 1px rgba(59, 130, 246, 0.52),
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
   --shadow-primary-btn-hover:
-    0 4px 14px -2px rgba(37, 99, 235, 0.45),
-    0 0 0 1px rgba(96, 165, 250, 0.58),
+    0 4px 14px -2px rgba(59, 130, 246, 0.42),
+    0 0 0 1px rgba(96, 165, 250, 0.62),
     inset 0 1px 0 rgba(255, 255, 255, 0.25);
   --shadow-danger-btn:
     0 1px 2px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(248, 113, 113, 0.35),
+    0 0 0 1px rgba(248, 113, 113, 0.38),
     inset 0 1px 0 rgba(255, 255, 255, 0.15);
   --shadow-danger-btn-hover:
-    0 4px 12px -2px rgba(220, 38, 38, 0.4),
-    0 0 0 1px rgba(248, 113, 113, 0.55),
+    0 4px 12px -2px rgba(239, 68, 68, 0.4),
+    0 0 0 1px rgba(248, 113, 113, 0.58),
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
   --shadow-surface:
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 2px 6px rgba(0, 0, 0, 0.32),
-    0 10px 24px -6px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+    0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 8px 24px -6px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --shadow-elevated:
     0 0 0 1px rgba(255, 255, 255, 0.11),
-    0 14px 32px -6px rgba(0, 0, 0, 0.55),
-    0 32px 64px -12px rgba(0, 0, 0, 0.72),
+    0 16px 36px -6px rgba(0, 0, 0, 0.62),
+    0 32px 64px -12px rgba(0, 0, 0, 0.74),
     inset 0 1px 0 rgba(255, 255, 255, 0.075);
-  --shadow-inset-well: inset 0 1px 2px rgba(0, 0, 0, 0.42);
+  --shadow-inset-well: inset 0 1px 2px rgba(0, 0, 0, 0.45);
   --dot-grid-color: rgba(255, 255, 255, 0.07);
-  --chart-bar: #71717a;
+  --chart-bar: #64748b;
   --chart-bar-peak: #3b82f6;
+  --chart-token: #3b82f6;
   --chart-line-err: #f87171;
+  --chart-err-top: rgba(248, 113, 113, 0.2);
+  --chart-err-bottom: rgba(248, 113, 113, 0);
   --chart-line-ttft: #60a5fa;
+  --chart-ttft-top: rgba(96, 165, 250, 0.22);
+  --chart-ttft-bottom: rgba(96, 165, 250, 0);
   --chart-line-e2e: #fbbf24;
+  --chart-e2e-top: rgba(251, 191, 36, 0.15);
+  --chart-e2e-bottom: rgba(251, 191, 36, 0);
   --chart-grid: rgba(255, 255, 255, 0.065);
-  --chart-axis: #8b8b96;
+  --chart-line: rgba(255, 255, 255, 0.11);
+  --chart-axis: #9197a6;
+  --chart-tooltip-bg: rgba(24, 26, 32, 0.94);
+  --chart-tooltip-border: rgba(255, 255, 255, 0.13);
+  --chart-tooltip-text: #f3f4f6;
 }
 
 :root {
@@ -161,6 +185,11 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 14px;
+  --code-text: #e5e7eb;
+  --code-muted: #9ca3af;
+  --panel-dark-bg: #14161c;
+  --panel-dark-text: #f3f4f6;
+  --panel-dark-subtext: #a1a7b5;
   --ease-snap: cubic-bezier(0.2, 0.85, 0.25, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -226,6 +255,10 @@ pre,
   box-shadow: var(--shadow-surface);
 }
 
+.gw-surface-sub {
+  background-color: var(--bg-surface-sub);
+}
+
 .gw-panel-elevated {
   background-color: var(--bg-surface);
   box-shadow: var(--shadow-elevated);
@@ -250,7 +283,7 @@ pre,
 .gw-login-backdrop {
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(ellipse 68% 55% at 50% 34%, var(--accent-brand-soft), transparent 72%),
+    radial-gradient(ellipse 65% 50% at 50% 38%, var(--accent-brand-soft), transparent 72%),
     radial-gradient(var(--dot-grid-color) 1px, transparent 1px);
   background-size:
     100% 100%,
@@ -366,24 +399,6 @@ pre,
   }
 }
 
-@keyframes gw-drawer-left-in {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes gw-drawer-left-out {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-100%);
-  }
-}
-
 @keyframes gw-tooltip-in {
   from {
     opacity: 0;
@@ -477,14 +492,6 @@ pre,
 
 .gw-drawer-right[data-state="closed"] {
   animation: gw-drawer-right-out 160ms var(--ease-exit) both;
-}
-
-.gw-drawer-left[data-state="open"] {
-  animation: gw-drawer-left-in 240ms var(--ease-out) both;
-}
-
-.gw-drawer-left[data-state="closed"] {
-  animation: gw-drawer-left-out 160ms var(--ease-exit) both;
 }
 
 .gw-tooltip[data-state="delayed-open"],

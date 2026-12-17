@@ -79,7 +79,7 @@ export function Modal({
             </div>
             <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>
             {footer ? (
-              <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 rounded-b-[var(--radius-lg)] flex items-center justify-end gap-2.5 shrink-0">
+              <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] rounded-b-[var(--radius-lg)] flex items-center justify-end gap-2.5 shrink-0">
                 {footer}
               </div>
             ) : null}

@@ -7,9 +7,9 @@ export function RequireAuth() {
 
   if (status === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
-        <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-white border border-slate-200 shadow-xs">
-          <span className="h-2.5 w-2.5 rounded-full bg-blue-600 animate-pulse" />
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)] text-sm">
+        <div className="gw-surface flex items-center gap-2.5 px-4 py-2.5 rounded-[var(--radius-md)]">
+          <span className="h-2 w-2 rounded-full bg-[var(--accent-brand)] animate-pulse" />
           <span>正在校验管理员会话...</span>
         </div>
       </div>

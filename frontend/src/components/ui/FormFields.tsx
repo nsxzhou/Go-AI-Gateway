@@ -42,8 +42,11 @@ export function Field({
 const baseControlClass =
   "rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-[var(--shadow-inset-well)] transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-snap)] hover:border-[var(--border-strong)] focus:border-[var(--accent-brand)] focus:outline-none focus:ring-3 focus:ring-[var(--accent-brand-ring)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] disabled:hover:border-[var(--border-subtle)]";
 
+const WRAPPER_CLASS_RE = /^(?:[a-z0-9-]+:)*(!?w-|shrink|flex-|min-w-|max-w-|basis-)/;
+const WIDTH_CLASS_RE = /^(?:[a-z0-9-]+:)*!?w-/;
+
 function resolveWidth(className: string): string {
-  return /\bw-/.test(className) ? "" : "w-full";
+  return className.split(/\s+/).some((c) => WIDTH_CLASS_RE.test(c)) ? "" : "w-full";
 }
 
 export function TextInput({
@@ -52,7 +55,7 @@ export function TextInput({
 }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
-      className={`${resolveWidth(className)} ${baseControlClass} h-9 ${className}`}
+      className={`${resolveWidth(className)} ${baseControlClass} h-[34px] ${className}`}
       {...rest}
     />
   );
@@ -64,19 +67,14 @@ export function SelectInput({
   ...rest
 }: SelectHTMLAttributes<HTMLSelectElement>) {
   const widthCls = resolveWidth(className);
-  const wrapperClasses = className
-    .split(/\s+/)
-    .filter((c) => /^(!?w-|shrink|flex-|min-w-|max-w-)/.test(c))
-    .join(" ");
-  const selectClasses = className
-    .split(/\s+/)
-    .filter((c) => !/^(!?w-|shrink|flex-|min-w-|max-w-)/.test(c))
-    .join(" ");
+  const tokens = className.split(/\s+/).filter(Boolean);
+  const wrapperClasses = tokens.filter((c) => WRAPPER_CLASS_RE.test(c)).join(" ");
+  const selectClasses = tokens.filter((c) => !WRAPPER_CLASS_RE.test(c)).join(" ");
 
   return (
     <div className={`relative ${widthCls} ${wrapperClasses}`}>
       <select
-        className={`w-full appearance-none ${baseControlClass} h-9 pr-8 cursor-pointer ${selectClasses}`}
+        className={`w-full appearance-none ${baseControlClass} h-[34px] pr-8 cursor-pointer ${selectClasses}`}
         {...rest}
       >
         {children}
@@ -120,7 +118,7 @@ export function SearchInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={`w-full ${baseControlClass} h-8 pl-8 pr-8 sm:text-xs`}
+        className={`w-full ${baseControlClass} h-[34px] pl-8 pr-8 sm:text-xs`}
       />
       {value ? (
         <button
@@ -216,13 +214,13 @@ export function SegmentedControl<T extends string>({
       ref={trackRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={`relative inline-flex items-center rounded-[var(--radius-sm)] bg-[var(--bg-well)] shadow-[var(--shadow-inset-well)] ring-1 ring-inset ring-[var(--border-hairline)] p-0.5 ${className}`}
+      className={`relative inline-flex h-[34px] items-center rounded-[var(--radius-sm)] bg-[var(--bg-well)] shadow-[var(--shadow-inset-well)] p-[3px] ${className}`}
     >
       <span
         ref={indicatorRef}
         aria-hidden="true"
         style={{ opacity: 0 }}
-        className="pointer-events-none absolute left-0 top-0.5 bottom-0.5 z-0 rounded-[var(--radius-xs)] bg-[var(--bg-surface)] shadow-[var(--shadow-control)] transition-[transform,width] duration-220 ease-[var(--ease-spring)]"
+        className="pointer-events-none absolute left-0 top-[3px] bottom-[3px] z-0 rounded-[var(--radius-xs)] bg-[var(--bg-surface)] shadow-[var(--shadow-control)] transition-[transform,width] duration-220 ease-[var(--ease-spring)]"
       />
       {options.map((opt) => {
         const active = opt.value === value;
@@ -237,7 +235,7 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-[var(--radius-xs)] transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] ${
+            className={`relative z-10 inline-flex h-7 items-center gap-1.5 px-2.5 text-xs rounded-[var(--radius-xs)] transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-brand-ring)] ${
               active
                 ? "text-[var(--text-primary)] font-semibold"
                 : "text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]"

@@ -11,15 +11,15 @@ type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 const toneClasses: Record<Tone, string> = {
   neutral:
-    "bg-[var(--bg-muted)] text-[var(--text-secondary)] ring-1 ring-inset ring-[var(--border-hairline)]",
+    "bg-[var(--bg-well)] text-[var(--text-secondary)]",
   success:
-    "bg-[var(--status-ok-bg)] text-[var(--status-ok)] ring-1 ring-inset ring-[var(--status-ok-border)]",
+    "bg-[var(--status-ok-bg)] text-[var(--status-ok)]",
   warning:
-    "bg-[var(--status-warn-bg)] text-[var(--status-warn)] ring-1 ring-inset ring-[var(--status-warn-border)]",
+    "bg-[var(--status-warn-bg)] text-[var(--status-warn)]",
   danger:
-    "bg-[var(--status-err-bg)] text-[var(--status-err)] ring-1 ring-inset ring-[var(--status-err-border)]",
+    "bg-[var(--status-err-bg)] text-[var(--status-err)]",
   info:
-    "bg-[var(--accent-brand-soft)] text-[var(--accent-brand-text)] ring-1 ring-inset ring-[var(--accent-brand-ring)]",
+    "bg-[var(--accent-brand-soft)] text-[var(--accent-brand-text)]",
 };
 
 export function Badge({
@@ -47,9 +47,9 @@ export function CircuitStateBadge({ state }: { state: CircuitState }) {
   switch (state) {
     case "closed":
       return (
-        <Badge tone="success" dot>
+        <span className="inline-flex items-center text-xs font-medium text-[var(--status-ok)] whitespace-nowrap">
           {CIRCUIT_STATE_LABELS.closed}
-        </Badge>
+        </span>
       );
     case "half_open":
       return (
@@ -68,36 +68,28 @@ export function CircuitStateBadge({ state }: { state: CircuitState }) {
 
 export function TenantStatusBadge({ status }: { status: TenantStatus }) {
   return status === "active" ? (
-    <Badge tone="success" dot>
+    <span className="inline-flex items-center text-xs font-medium text-[var(--status-ok)] whitespace-nowrap">
       {TENANT_STATUS_LABELS.active}
-    </Badge>
+    </span>
   ) : (
-    <Badge tone="neutral" dot>
+    <span className="inline-flex items-center text-xs font-medium text-[var(--text-muted)] whitespace-nowrap">
       {TENANT_STATUS_LABELS.disabled}
-    </Badge>
+    </span>
   );
 }
 
 export function VirtualKeyStatusBadge({ status }: { status: VirtualKeyStatus }) {
   if (status === "active") {
     return (
-      <Badge tone="success" dot>
+      <span className="inline-flex items-center text-xs font-medium text-[var(--status-ok)] whitespace-nowrap">
         {VIRTUAL_KEY_STATUS_LABELS.active}
-      </Badge>
+      </span>
     );
   }
   if (status === "disabled") {
-    return (
-      <Badge tone="warning" dot>
-        {VIRTUAL_KEY_STATUS_LABELS.disabled}
-      </Badge>
-    );
+    return <Badge tone="warning">{VIRTUAL_KEY_STATUS_LABELS.disabled}</Badge>;
   }
-  return (
-    <Badge tone="danger" dot>
-      {VIRTUAL_KEY_STATUS_LABELS.revoked}
-    </Badge>
-  );
+  return <Badge tone="danger">{VIRTUAL_KEY_STATUS_LABELS.revoked}</Badge>;
 }
 
 export function ProtocolModeBadge({ mode }: { mode: ProtocolMode }) {

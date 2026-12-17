@@ -70,7 +70,7 @@ export function SlideOver({
               <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
             )}
             {footer ? (
-              <div className="px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 flex items-center justify-end gap-2.5 shrink-0">
+              <div className="px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] flex items-center justify-end gap-2.5 shrink-0">
                 {footer}
               </div>
             ) : null}
