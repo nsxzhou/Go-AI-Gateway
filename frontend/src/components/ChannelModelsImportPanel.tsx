@@ -416,7 +416,7 @@ export function ChannelModelsImportPanel({
                     aria-label="按归属方筛选"
                     value={ownerFilter}
                     onChange={(e) => setOwnerFilter(e.target.value)}
-                    className="w-36 !h-8 text-xs"
+                    className="w-36 text-xs"
                   >
                     <option value="all">全部归属 ({distinctOwners.length})</option>
                     {distinctOwners.map((owner) => (
@@ -454,7 +454,7 @@ export function ChannelModelsImportPanel({
             </div>
 
             {/* Batch Default Settings Bar */}
-            <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 p-3 space-y-2.5">
+            <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
                   批次默认参数
@@ -477,7 +477,7 @@ export function ChannelModelsImportPanel({
                       setPrefix(e.target.value);
                     }}
                     placeholder="如 openai/"
-                    className="h-8 text-xs font-mono"
+                    className="text-xs font-mono"
                   />
                 </Field>
                 <Field label="默认协议" htmlFor="import-batch-protocol">
@@ -488,7 +488,7 @@ export function ChannelModelsImportPanel({
                       setSubmitError(null);
                       setBatchProtocolMode(e.target.value as ProtocolMode);
                     }}
-                    className="h-8 text-xs"
+                    className="text-xs"
                   >
                     <option value="dual">双协议（Chat & Responses）</option>
                     <option value="chat_completions_only">仅 Chat（自动转换）</option>
@@ -502,7 +502,7 @@ export function ChannelModelsImportPanel({
                     min={0}
                     value={batchPriority}
                     onChange={(e) => setBatchPriority(e.target.value)}
-                    className="h-8 text-xs tabular-nums"
+                    className="text-xs tabular-nums"
                   />
                 </Field>
                 <Field label="权重" htmlFor="import-batch-weight">
@@ -512,7 +512,7 @@ export function ChannelModelsImportPanel({
                     min={1}
                     value={batchWeight}
                     onChange={(e) => setBatchWeight(e.target.value)}
-                    className="h-8 text-xs tabular-nums"
+                    className="text-xs tabular-nums"
                   />
                 </Field>
               </div>
@@ -540,7 +540,7 @@ export function ChannelModelsImportPanel({
               />
             ) : (
               <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-                <div className="hidden sm:grid sm:grid-cols-[24px_minmax(0,1.2fr)_minmax(0,1.1fr)_144px] gap-3 px-3.5 py-2 bg-[var(--bg-well)]/75 text-xs font-semibold text-[var(--text-muted)]">
+                <div className="hidden sm:grid sm:grid-cols-[24px_minmax(0,1.2fr)_minmax(0,1.1fr)_144px] gap-3 px-3.5 py-2 bg-[var(--bg-surface-sub)] text-[11px] font-medium text-[var(--text-muted)]">
                   <span />
                   <span>上游模型 ID</span>
                   <span>对外模型名</span>
@@ -552,9 +552,9 @@ export function ChannelModelsImportPanel({
                     key={row.um.id}
                     className={`px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-[24px_minmax(0,1.2fr)_minmax(0,1.1fr)_144px] items-center gap-2.5 sm:gap-3 transition-colors duration-120 ${
                       row.alreadyBound
-                        ? "bg-[var(--bg-muted)]/45 opacity-70"
+                        ? "bg-[var(--bg-surface-sub)] opacity-75"
                         : row.checked
-                          ? "bg-[var(--accent-brand-soft)]/50"
+                          ? "bg-[var(--accent-brand-soft)]"
                           : "bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)]"
                     }`}
                   >
@@ -601,7 +601,7 @@ export function ChannelModelsImportPanel({
                         disabled={row.alreadyBound}
                         onChange={(e) => setRowLogicalName(row.um.id, e.target.value)}
                         placeholder={row.um.id}
-                        className="h-8 text-xs font-mono"
+                        className="text-xs font-mono"
                       />
                     </div>
 
@@ -613,7 +613,7 @@ export function ChannelModelsImportPanel({
                         onChange={(e) =>
                           setRowProtocolMode(row.um.id, e.target.value as ProtocolMode)
                         }
-                        className="h-8 text-xs"
+                        className="text-xs"
                       >
                         <option value="dual">双协议</option>
                         <option value="chat_completions_only">仅 Chat</option>
@@ -638,7 +638,7 @@ export function ChannelModelsImportPanel({
       </div>
 
       {/* Sticky Footer */}
-      <div className="px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="text-xs text-[var(--text-secondary)] tabular-nums">
           {selectionBreakdown.total > 0 ? (
             <>

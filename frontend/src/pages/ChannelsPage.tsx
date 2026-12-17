@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, RotateCcw, Server } from "lucide-react";
+import { Download, ExternalLink, Plus, RotateCcw, Server } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   createChannel,
   listChannels,
+  listLedger,
+  listModels,
   listRoutes,
   resetChannelCircuit,
   updateChannel,
@@ -12,7 +14,11 @@ import {
 import { ApiClientError } from "../api/client";
 import type { Channel } from "../api/types";
 import { ChannelModelsImportPanel } from "../components/ChannelModelsImportPanel";
-import { Badge, CircuitStateBadge } from "../components/ui/Badge";
+import {
+  CircuitStateBadge,
+  HttpStatusBadge,
+  ProtocolModeBadge,
+} from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ActionNotice, EmptyState, ErrorBanner, SkeletonRows } from "../components/ui/Feedback";
 import {
@@ -23,7 +29,7 @@ import {
   TextInput,
 } from "../components/ui/FormFields";
 import { SlideOver } from "../components/ui/SlideOver";
-import { formatRelativeUntil } from "../lib/format";
+import { formatDateTime, formatMs, formatRelativeUntil } from "../lib/format";
 import { useMediaQuery } from "../lib/useMediaQuery";
 
 type ChannelStatusFilter = "all" | "healthy" | "tripped" | "disabled";
@@ -39,8 +45,8 @@ export function ChannelsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMediaQuery("(max-width: 767px)");
 
-  const [statusFilter, setStatusFilter] = useState<ChannelStatusFilter>("all");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [detailChannelId, setDetailChannelId] = useState<string | null>(null);
   const [drawerStep, setDrawerStep] = useState<ChannelDrawerStep>("form");
   const [wizardChannel, setWizardChannel] = useState<Channel | null>(null);
   const [wizardIsCreate, setWizardIsCreate] = useState(false);
@@ -63,8 +69,22 @@ export function ChannelsPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const searchQuery = searchParams.get("q") ?? "";
+  const rawStatus = searchParams.get("status");
+  const statusFilter: ChannelStatusFilter =
+    rawStatus === "healthy" || rawStatus === "tripped" || rawStatus === "disabled"
+      ? rawStatus
+      : "all";
   const isNewParam = searchParams.get("new") === "1";
   const effectiveDrawerOpen = drawerOpen || isNewParam;
+
+  const setStatusFilter = (nextStatus: ChannelStatusFilter) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextStatus === "all") next.delete("status");
+      else next.set("status", nextStatus);
+      return next;
+    }, { replace: true });
+  };
 
   const setSearchQuery = (nextVal: string) => {
     setSearchParams((prev) => {
@@ -97,6 +117,47 @@ export function ChannelsPage() {
 
   const channels = useMemo(() => channelsQuery.data ?? [], [channelsQuery.data]);
   const routes = useMemo(() => routesQuery.data ?? [], [routesQuery.data]);
+
+  const detailChannel = useMemo(
+    () => (detailChannelId ? channels.find((ch) => ch.id === detailChannelId) ?? null : null),
+    [channels, detailChannelId],
+  );
+
+  const modelsQuery = useQuery({
+    queryKey: ["models"],
+    queryFn: listModels,
+    enabled: detailChannel !== null,
+  });
+
+  const detailLedgerQuery = useQuery({
+    queryKey: ["ledger", "channel-sample"],
+    queryFn: () => listLedger({ page: 1, page_size: 100 }),
+    enabled: detailChannel !== null,
+  });
+
+  const modelsById = useMemo(
+    () => new Map((modelsQuery.data ?? []).map((m) => [m.id, m])),
+    [modelsQuery.data],
+  );
+
+  const detailRoutes = useMemo(() => {
+    if (!detailChannel) return [];
+    return routes.filter((rt) => rt.channel_id === detailChannel.id);
+  }, [detailChannel, routes]);
+
+  const detailLedgerSamples = useMemo(() => {
+    if (!detailChannel) return [];
+    const rows = detailLedgerQuery.data?.data ?? [];
+    return rows.filter((row) => row.channel_id === detailChannel.id).slice(0, 8);
+  }, [detailChannel, detailLedgerQuery.data]);
+
+  const detailPrimaryModelName = useMemo(() => {
+    for (const rt of detailRoutes) {
+      const name = modelsById.get(rt.model_id)?.name;
+      if (name) return name;
+    }
+    return undefined;
+  }, [detailRoutes, modelsById]);
 
   const routeCountByChannel = useMemo(() => {
     const map = new Map<string, number>();
@@ -324,7 +385,7 @@ export function ChannelsPage() {
 
       {/* Main Operations Sheet */}
       <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <SearchInput
               value={searchQuery}
@@ -337,6 +398,7 @@ export function ChannelsPage() {
               ariaLabel="按状态筛选渠道"
               value={statusFilter}
               onChange={setStatusFilter}
+              className="max-w-full overflow-x-auto"
               options={[
                 { value: "all", label: "全部", count: counts.all },
                 { value: "healthy", label: "正常", count: counts.healthy },
@@ -348,9 +410,10 @@ export function ChannelsPage() {
 
           <Button
             variant="primary"
-            size="sm"
+            size="md"
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={openCreate}
+            className="w-full sm:w-auto shrink-0"
           >
             新建渠道
           </Button>
@@ -391,9 +454,13 @@ export function ChannelsPage() {
                 <div key={ch.id} className="p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-semibold text-[var(--text-primary)] truncate">
+                      <button
+                        type="button"
+                        onClick={() => setDetailChannelId(ch.id)}
+                        className="font-semibold text-[var(--text-primary)] hover:text-[var(--accent-brand-text)] transition-colors truncate block max-w-full text-left cursor-pointer"
+                      >
                         {ch.name}
-                      </div>
+                      </button>
                       <div className="text-xs font-mono text-[var(--text-muted)] truncate">
                         {ch.base_url}
                       </div>
@@ -407,12 +474,17 @@ export function ChannelsPage() {
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <CircuitStateBadge state={ch.circuit_state} />
-                    <Link to={`/routing?channel_id=${encodeURIComponent(ch.id)}`}>
-                      <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
-                        {routeCount} 条线路 →
-                      </Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!ch.enabled && ch.circuit_state === "closed" ? (
+                      <span className="text-xs text-[var(--text-muted)]">已停用</span>
+                    ) : (
+                      <CircuitStateBadge state={ch.circuit_state} />
+                    )}
+                    <Link
+                      to={`/routing?channel_id=${encodeURIComponent(ch.id)}`}
+                      className="text-xs font-medium font-mono tabular-nums text-[var(--accent-brand-text)] hover:underline"
+                    >
+                      {routeCount} 条线路 →
                     </Link>
                     {ch.circuit_state === "open" ? (
                       <span className="text-xs font-mono text-[var(--status-err)]">
@@ -421,11 +493,11 @@ export function ChannelsPage() {
                     ) : null}
                   </div>
 
-                  <div className="flex items-center justify-between pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="font-mono text-xs text-[var(--text-muted)]">
                       {ch.api_key_mask}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       {ch.circuit_state !== "closed" || ch.consecutive_failures > 0 ? (
                         <Button
                           variant="danger-soft"
@@ -458,13 +530,13 @@ export function ChannelsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
-                  <th className="py-2.5 px-4 font-semibold">渠道名称 / 接口地址</th>
-                  <th className="py-2.5 px-4 font-semibold">接入密钥</th>
-                  <th className="py-2.5 px-4 font-semibold">关联模型</th>
-                  <th className="py-2.5 px-4 font-semibold">健康状态</th>
-                  <th className="py-2.5 px-4 font-semibold">启用</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">操作</th>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[11px] font-medium text-[var(--text-muted)]">
+                  <th className="py-2.5 px-4 font-medium">渠道名称 / 接口地址</th>
+                  <th className="py-2.5 px-4 font-medium">接入密钥</th>
+                  <th className="py-2.5 px-4 font-medium">关联模型</th>
+                  <th className="py-2.5 px-4 font-medium">熔断状态</th>
+                  <th className="py-2.5 px-4 font-medium">启用</th>
+                  <th className="py-2.5 px-4 font-medium text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -476,7 +548,13 @@ export function ChannelsPage() {
                       className="hover:bg-[var(--bg-surface-hover)] transition-colors duration-120"
                     >
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-[var(--text-primary)]">{ch.name}</div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailChannelId(ch.id)}
+                          className="font-semibold text-[var(--text-primary)] hover:text-[var(--accent-brand-text)] transition-colors text-left cursor-pointer"
+                        >
+                          {ch.name}
+                        </button>
                         <div className="text-xs font-mono text-[var(--text-muted)] truncate max-w-xs">
                           {ch.base_url}
                         </div>
@@ -487,16 +565,18 @@ export function ChannelsPage() {
                       <td className="py-3 px-4">
                         <Link
                           to={`/routing?channel_id=${encodeURIComponent(ch.id)}`}
-                          className="inline-flex items-center"
+                          className="inline-flex items-center text-xs font-medium font-mono tabular-nums text-[var(--accent-brand-text)] hover:underline"
                         >
-                          <Badge tone="neutral" className="tabular-nums hover:brightness-95 transition">
-                            {routeCount} 条线路 →
-                          </Badge>
+                          {routeCount} 条线路 →
                         </Link>
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
-                          <CircuitStateBadge state={ch.circuit_state} />
+                          {!ch.enabled && ch.circuit_state === "closed" ? (
+                            <span className="text-xs text-[var(--text-muted)]">已停用</span>
+                          ) : (
+                            <CircuitStateBadge state={ch.circuit_state} />
+                          )}
                           {ch.circuit_state === "open" ? (
                             <span className="text-xs font-mono text-[var(--status-err)] tabular-nums">
                               {formatRelativeUntil(ch.open_until, nowMs)}
@@ -716,6 +796,218 @@ export function ChannelsPage() {
             ) : null}
           </form>
         )}
+      </SlideOver>
+
+      {/* Channel Cross-Entity Drill-Down Drawer */}
+      <SlideOver
+        open={detailChannel !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailChannelId(null);
+        }}
+        widthClass="max-w-xl"
+        title={detailChannel ? detailChannel.name : "渠道详情"}
+        description={detailChannel ? detailChannel.base_url : undefined}
+        footer={
+          detailChannel ? (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setDetailChannelId(null)}>
+                关闭
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const ch = detailChannel;
+                  setDetailChannelId(null);
+                  openEdit(ch);
+                }}
+              >
+                编辑配置
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Download className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  const ch = detailChannel;
+                  setDetailChannelId(null);
+                  openImportForChannel(ch);
+                }}
+              >
+                导入模型
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {detailChannel ? (
+          <div className="space-y-5">
+            {/* Circuit & Availability Strip */}
+            <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CircuitStateBadge state={detailChannel.circuit_state} />
+                  {detailChannel.circuit_state === "open" ? (
+                    <span className="text-xs font-mono text-[var(--status-err)] tabular-nums">
+                      剩余锁定 {formatRelativeUntil(detailChannel.open_until, nowMs)}
+                    </span>
+                  ) : detailChannel.consecutive_failures > 0 ? (
+                    <span className="text-xs text-[var(--status-warn)] tabular-nums">
+                      连续失败 {detailChannel.consecutive_failures} 次
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-xs font-mono text-[var(--text-muted)]">
+                  密钥 {detailChannel.api_key_mask}
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                {detailChannel.circuit_state !== "closed" ||
+                detailChannel.consecutive_failures > 0 ? (
+                  <Button
+                    variant="danger-soft"
+                    size="sm"
+                    loading={resettingId === detailChannel.id}
+                    icon={<RotateCcw className="h-3 w-3" />}
+                    onClick={() => resetMutation.mutate(detailChannel)}
+                  >
+                    重置熔断
+                  </Button>
+                ) : null}
+                <SwitchToggle
+                  size="sm"
+                  ariaLabel={`详情切换渠道 ${detailChannel.name} 启用状态`}
+                  checked={detailChannel.enabled}
+                  disabled={togglingId === detailChannel.id}
+                  onCheckedChange={() => toggleMutation.mutate(detailChannel)}
+                  label={detailChannel.enabled ? "已启用" : "已停用"}
+                />
+              </div>
+            </div>
+
+            {/* Bound Routes */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-[var(--text-primary)] m-0">
+                  已绑定线路 ({detailRoutes.length})
+                </h3>
+                <Link
+                  to={`/routing?channel_id=${encodeURIComponent(detailChannel.id)}`}
+                  className="text-xs font-medium text-[var(--accent-brand-text)] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>前往路由编排</span>
+                  <ExternalLink className="h-3 w-3" />
+                </Link>
+              </div>
+              {detailRoutes.length === 0 ? (
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-4 text-xs text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2">
+                  <span>该渠道暂未绑定任何对外模型路由。</span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Download className="h-3 w-3" />}
+                    onClick={() => {
+                      const ch = detailChannel;
+                      setDetailChannelId(null);
+                      openImportForChannel(ch);
+                    }}
+                  >
+                    拉取上游模型
+                  </Button>
+                </div>
+              ) : (
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {detailRoutes.map((rt) => {
+                    const modelName = modelsById.get(rt.model_id)?.name ?? rt.model_id;
+                    return (
+                      <div
+                        key={rt.id}
+                        className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)]"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              to={`/routing?model=${encodeURIComponent(rt.model_id)}`}
+                              className="font-mono text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent-brand-text)] transition-colors"
+                            >
+                              {modelName}
+                            </Link>
+                            <ProtocolModeBadge mode={rt.protocol_mode} />
+                            {!rt.enabled ? (
+                              <span className="text-[11px] text-[var(--text-muted)]">已停用</span>
+                            ) : null}
+                          </div>
+                          <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                            上游: {rt.upstream_model.trim() || `${modelName}（同名）`}
+                          </div>
+                        </div>
+                        <div className="text-[11px] font-mono text-[var(--text-secondary)] tabular-nums shrink-0">
+                          P{rt.priority} · 权重 {rt.weight}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Recent Ledger Samples (client-sampled from latest 100 entries) */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-semibold text-[var(--text-primary)] m-0">
+                    近期调用样本
+                  </h3>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    仅采样最近 100 条日志
+                  </span>
+                </div>
+                <Link
+                  to={
+                    detailPrimaryModelName
+                      ? `/ledger?model=${encodeURIComponent(detailPrimaryModelName)}`
+                      : "/ledger"
+                  }
+                  className="text-xs font-medium text-[var(--accent-brand-text)] hover:underline whitespace-nowrap"
+                >
+                  查看日志 →
+                </Link>
+              </div>
+              {detailLedgerQuery.isLoading ? (
+                <SkeletonRows rows={3} />
+              ) : detailLedgerQuery.isError ? (
+                <div className="text-xs text-[var(--status-err)]">
+                  样本加载失败，请点击右侧“查看日志”排查。
+                </div>
+              ) : detailLedgerSamples.length === 0 ? (
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3.5 py-4 text-xs text-[var(--text-muted)]">
+                  最近 100 条请求中暂无命中该渠道的记录。
+                </div>
+              ) : (
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {detailLedgerSamples.map((row) => (
+                    <Link
+                      key={row.id}
+                      to={`/ledger?highlight=${encodeURIComponent(row.request_id)}`}
+                      className="px-3.5 py-2 flex items-center justify-between gap-3 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                    >
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <HttpStatusBadge status={row.http_status} />
+                        <span className="font-mono text-xs text-[var(--text-primary)] truncate">
+                          {row.model_name || row.upstream_model || "—"}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 text-[11px] font-mono text-[var(--text-muted)] tabular-nums shrink-0">
+                        <span>{formatMs(row.duration_ms)}</span>
+                        <span>{formatDateTime(row.created_at)}</span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        ) : null}
       </SlideOver>
     </div>
   );

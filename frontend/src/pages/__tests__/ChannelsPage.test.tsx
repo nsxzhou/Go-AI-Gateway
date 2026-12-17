@@ -193,4 +193,43 @@ describe("ChannelsPage", () => {
     await user.click(screen.getByRole("button", { name: "重试拉取" }));
     expect(await screen.findByText("gpt-4o")).toBeInTheDocument();
   });
+
+  it("opens channel cross-entity drill-down drawer with bound routes and sampled ledger history", async () => {
+    vi.spyOn(adminApi, "listRoutes").mockResolvedValue([
+      {
+        id: "r1",
+        model_id: "m1",
+        channel_id: "c1",
+        protocol_mode: "dual",
+        priority: 0,
+        weight: 100,
+        upstream_model: "",
+        enabled: true,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(adminApi, "listModels").mockResolvedValue([
+      {
+        id: "m1",
+        name: "gpt-4o-mini",
+        enabled: true,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(adminApi, "listLedger").mockResolvedValue({
+      data: [],
+      meta: { total: 0, page: 1, page_size: 100 },
+    });
+
+    const user = userEvent.setup();
+    renderChannelsPage();
+
+    await user.click(await screen.findByRole("button", { name: "openai-east-01" }));
+
+    expect(await screen.findByText("已绑定线路 (1)")).toBeInTheDocument();
+    expect(screen.getByText("仅采样最近 100 条日志")).toBeInTheDocument();
+    expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument();
+  });
 });
