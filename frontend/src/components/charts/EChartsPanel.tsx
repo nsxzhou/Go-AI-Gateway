@@ -15,11 +15,22 @@ interface EChartsPanelProps {
   option: EChartsCoreOption;
   height?: number;
   ariaLabel?: string;
+  onPointClick?: (dataIndex: number) => void;
 }
 
-export function EChartsPanel({ option, height = 240, ariaLabel }: EChartsPanelProps) {
+export function EChartsPanel({
+  option,
+  height = 240,
+  ariaLabel,
+  onPointClick,
+}: EChartsPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
+  const onPointClickRef = useRef(onPointClick);
+
+  useEffect(() => {
+    onPointClickRef.current = onPointClick;
+  }, [onPointClick]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -27,6 +38,12 @@ export function EChartsPanel({ option, height = 240, ariaLabel }: EChartsPanelPr
 
     const chart = echarts.init(el, undefined, { renderer: "canvas" });
     instanceRef.current = chart;
+
+    chart.on("click", (params) => {
+      if (typeof params.dataIndex === "number") {
+        onPointClickRef.current?.(params.dataIndex);
+      }
+    });
 
     const observer = new ResizeObserver(() => {
       chart.resize();
