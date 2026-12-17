@@ -110,4 +110,20 @@ describe("TenantsPage", () => {
       expect(updateSpy).toHaveBeenCalledWith(sampleTenant.id, { status: "disabled" }),
     );
   });
+
+  it("displays canonical 配额用量 column and opens cross-entity drill-down drawer for tenant keys", async () => {
+    const user = userEvent.setup();
+    renderTenantsPage();
+
+    expect(await screen.findByText("配额用量")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "acme-prod" }));
+
+    expect(await screen.findByText("名下访问密钥 (1)")).toBeInTheDocument();
+    expect(screen.getByText("dev-key")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /\+ 签发新密钥/ })).toHaveAttribute(
+      "href",
+      `/keys?tenant_id=${sampleTenant.id}&new=1`,
+    );
+  });
 });

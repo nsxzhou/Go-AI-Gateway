@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus, ShieldAlert, Terminal } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   createVirtualKey,
   listModels,
@@ -73,7 +73,20 @@ export function KeysPage() {
       return next;
     }, { replace: true });
   };
-  const [statusFilter, setStatusFilter] = useState<KeyFilter>("all");
+  const rawStatus = searchParams.get("status");
+  const statusFilter: KeyFilter =
+    rawStatus === "active" || rawStatus === "disabled" || rawStatus === "revoked"
+      ? rawStatus
+      : "all";
+  const setStatusFilter = (nextStatus: KeyFilter) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextStatus === "all") next.delete("status");
+      else next.set("status", nextStatus);
+      return next;
+    }, { replace: true });
+  };
+  const isNewParam = searchParams.get("new") === "1";
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
@@ -155,9 +168,10 @@ export function KeysPage() {
         return { kind: "updated" as const, data: updated };
       }
 
-      if (!vkTenantId) throw new Error("请选择归属租户");
+      const resolvedTenantId = vkTenantId || tenantFilter || tenants[0]?.id || "";
+      if (!resolvedTenantId) throw new Error("请选择归属租户");
       const created = await createVirtualKey({
-        tenant_id: vkTenantId,
+        tenant_id: resolvedTenantId,
         name: trimmedName,
         allowed_models: allowedModels,
         rpm_limit: rpm,
@@ -167,7 +181,7 @@ export function KeysPage() {
       return { kind: "created" as const, data: created };
     },
     onSuccess: (res) => {
-      setDrawerOpen(false);
+      handleDrawerOpenChange(false);
       invalidateKeys();
       if (res.kind === "created") {
         setSecretCopied(false);
@@ -208,6 +222,19 @@ export function KeysPage() {
       setRevokeError(formatErr(err, "吊销失败"));
     },
   });
+
+  const effectiveDrawerOpen = drawerOpen || (isNewParam && !editingVK && tenants.length > 0);
+
+  const handleDrawerOpenChange = (open: boolean) => {
+    setDrawerOpen(open);
+    if (!open && isNewParam) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("new");
+        return next;
+      }, { replace: true });
+    }
+  };
 
   const openCreate = () => {
     setEditingVK(null);
@@ -304,7 +331,7 @@ export function KeysPage() {
       {actionMsg ? <ActionNotice tone={actionMsg.tone} text={actionMsg.text} /> : null}
 
       <section className="gw-stagger-in gw-surface rounded-[var(--radius-md)] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <SearchInput
               value={searchQuery}
@@ -317,7 +344,7 @@ export function KeysPage() {
               aria-label="按租户筛选"
               value={tenantFilter}
               onChange={(e) => setTenantFilter(e.target.value)}
-              className="w-40 !h-8 sm:!text-xs"
+              className="w-full sm:w-40 text-xs"
             >
               <option value="">全部租户</option>
               {tenants.map((t) => (
@@ -330,6 +357,7 @@ export function KeysPage() {
               ariaLabel="按状态筛选密钥"
               value={statusFilter}
               onChange={setStatusFilter}
+              className="max-w-full overflow-x-auto"
               options={[
                 { value: "all", label: "全部", count: counts.all },
                 { value: "active", label: "启用", count: counts.active },
@@ -341,10 +369,11 @@ export function KeysPage() {
 
           <Button
             variant="primary"
-            size="sm"
+            size="md"
             disabled={tenants.length === 0}
             icon={<Plus className="h-3.5 w-3.5" />}
             onClick={openCreate}
+            className="w-full sm:w-auto shrink-0"
           >
             新建密钥
           </Button>
@@ -414,7 +443,13 @@ export function KeysPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone="neutral">{tenant?.name ?? vk.tenant_id.slice(0, 8)}</Badge>
+                    <button
+                      type="button"
+                      onClick={() => setTenantFilter(vk.tenant_id)}
+                      className="text-xs font-medium text-[var(--accent-brand-text)] hover:underline cursor-pointer"
+                    >
+                      {tenant?.name ?? vk.tenant_id.slice(0, 8)}
+                    </button>
                     {vk.allowed_models.length === 0 ? (
                       <Badge tone="warning">未授权模型</Badge>
                     ) : (
@@ -432,6 +467,12 @@ export function KeysPage() {
                       {vk.expires_at ? formatDateTime(vk.expires_at) : "永不过期"}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <Link
+                        to={`/ledger?virtual_key_id=${encodeURIComponent(vk.id)}`}
+                        className="text-xs font-medium text-[var(--accent-brand-text)] hover:underline mr-1"
+                      >
+                        查日志 →
+                      </Link>
                       <Button
                         variant="secondary"
                         size="sm"
@@ -441,14 +482,9 @@ export function KeysPage() {
                         编辑
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant={isRevoked ? "ghost" : "ghost-danger"}
                         size="sm"
                         disabled={isRevoked}
-                        className={
-                          isRevoked
-                            ? ""
-                            : "text-[var(--status-err)] hover:bg-[var(--status-err-bg)]"
-                        }
                         onClick={() => {
                           setRevokeError(null);
                           setRevokingTarget(vk);
@@ -466,14 +502,14 @@ export function KeysPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-well)]/70 text-xs text-[var(--text-muted)]">
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">密钥名称</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">所属租户</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">可用模型</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">RPM</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">过期时间</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">启用</th>
-                  <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">操作</th>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] text-[11px] font-medium text-[var(--text-muted)]">
+                  <th className="py-2.5 px-4 font-medium whitespace-nowrap">密钥名称</th>
+                  <th className="py-2.5 px-4 font-medium whitespace-nowrap">所属租户</th>
+                  <th className="py-2.5 px-4 font-medium whitespace-nowrap">可用模型</th>
+                  <th className="py-2.5 px-4 font-medium whitespace-nowrap">RPM</th>
+                  <th className="py-2.5 px-4 font-medium whitespace-nowrap">过期时间</th>
+                  <th className="py-2.5 px-4 font-medium whitespace-nowrap">启用</th>
+                  <th className="py-2.5 px-4 font-medium text-right whitespace-nowrap">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -492,7 +528,13 @@ export function KeysPage() {
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <Badge tone="neutral">{tenant?.name ?? vk.tenant_id.slice(0, 8)}</Badge>
+                        <button
+                          type="button"
+                          onClick={() => setTenantFilter(vk.tenant_id)}
+                          className="text-xs font-medium text-[var(--accent-brand-text)] hover:underline text-left cursor-pointer"
+                        >
+                          {tenant?.name ?? vk.tenant_id.slice(0, 8)}
+                        </button>
                       </td>
                       <td className="py-3 px-4">
                         {vk.allowed_models.length === 0 ? (
@@ -532,7 +574,13 @@ export function KeysPage() {
                           />
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                        <Link
+                          to={`/ledger?virtual_key_id=${encodeURIComponent(vk.id)}`}
+                          className="inline-block text-xs font-medium text-[var(--accent-brand-text)] hover:underline mr-1"
+                        >
+                          查日志 →
+                        </Link>
                         <Button
                           variant="secondary"
                           size="sm"
@@ -542,14 +590,9 @@ export function KeysPage() {
                           编辑
                         </Button>
                         <Button
-                          variant="ghost"
+                          variant={isRevoked ? "ghost" : "ghost-danger"}
                           size="sm"
                           disabled={isRevoked}
-                          className={
-                            isRevoked
-                              ? ""
-                              : "text-[var(--status-err)] hover:bg-[var(--status-err-bg)]"
-                          }
                           onClick={() => {
                             setRevokeError(null);
                             setRevokingTarget(vk);
@@ -569,15 +612,15 @@ export function KeysPage() {
 
       {/* Issue / Edit SlideOver */}
       <SlideOver
-        open={drawerOpen}
-        onOpenChange={setDrawerOpen}
+        open={effectiveDrawerOpen}
+        onOpenChange={handleDrawerOpenChange}
         title={editingVK ? `编辑访问密钥：${editingVK.name}` : "创建访问密钥"}
         footer={
           <>
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setDrawerOpen(false)}
+              onClick={() => handleDrawerOpenChange(false)}
               disabled={vkMutation.isPending}
             >
               取消
@@ -599,7 +642,7 @@ export function KeysPage() {
             <Field label="所属租户" htmlFor="vk-tenant" required>
               <SelectInput
                 id="vk-tenant"
-                value={vkTenantId}
+                value={vkTenantId || tenantFilter || tenants[0]?.id || ""}
                 onChange={(e) => setVkTenantId(e.target.value)}
               >
                 {tenants.map((t) => (
@@ -610,7 +653,7 @@ export function KeysPage() {
               </SelectInput>
             </Field>
           ) : (
-            <div className="text-xs text-[var(--text-secondary)] gw-well rounded-[var(--radius-sm)] px-3 py-2.5">
+            <div className="text-xs text-[var(--text-secondary)] rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] px-3 py-2.5">
               所属租户：
               <strong className="ml-1 text-[var(--text-primary)]">
                 {tenantsById.get(editingVK.tenant_id)?.name ?? editingVK.tenant_id}
@@ -627,7 +670,7 @@ export function KeysPage() {
             />
           </Field>
 
-          <div className="rounded-[var(--radius-sm)] gw-well p-3.5 space-y-3">
+          <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3.5 space-y-3">
             <SwitchToggle
               id="vk-allow-all"
               checked={vkAllowAll}
@@ -692,7 +735,7 @@ export function KeysPage() {
             />
           </Field>
 
-          <div className="rounded-[var(--radius-sm)] gw-well p-3.5 space-y-3">
+          <div className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-sub)] p-3.5 space-y-3">
             <SwitchToggle
               id="vk-never-expires"
               checked={vkNeverExpires}
@@ -774,7 +817,7 @@ export function KeysPage() {
               <span>完整明文仅在此时展示一次，关闭窗口后无法再次查看，请立即复制保存。</span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] px-3.5 py-2.5 text-zinc-100">
+            <div className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--bg-code-block)] border border-[var(--border-subtle)] shadow-[var(--shadow-inset-well)] px-3.5 py-2.5 text-[#e5e7eb]">
               <code className="text-xs break-all select-all">{revealedKey.secret_key}</code>
               <CopyButton
                 value={revealedKey.secret_key}
